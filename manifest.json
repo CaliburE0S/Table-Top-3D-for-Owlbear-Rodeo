@@ -1,0 +1,14 @@
+{
+  "name": "Table Top 3D",
+  "version": "0.1.0",
+  "manifest_version": 1,
+  "description": "A simple 3D table view for battle maps.",
+  "icon": "/Table-Top-3D-for-Owlbear-Rodeo/icon.svg",
+  "action": {
+    "title": "Table Top 3D",
+    "icon": "/Table-Top-3D-for-Owlbear-Rodeo/icon.svg",
+    "popover": "/Table-Top-3D-for-Owlbear-Rodeo/index.html",
+    "width": 600,
+    "height": 500
+  }
+}

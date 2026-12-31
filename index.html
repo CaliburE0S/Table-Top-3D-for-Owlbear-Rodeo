@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table Top 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1e2230; color: #e8e8f0;
+    font: 15px system-ui, sans-serif; }
+  main { box-sizing: border-box; height: 100%; padding: 16px; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; text-align: center; border: 3px dashed #bb99ff; }
+  h1 { margin: 0; font-size: 20px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #bb99ff;
+    background: transparent; color: inherit; cursor: pointer; }
+  p { margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Table Top 3D: window test</h1>
+  <p id="status">Connecting to Owlbear…</p>
+  <div>
+    <button data-size="420x360">Small</button>
+    <button data-size="600x500">Medium</button>
+    <button data-size="860x680">Large</button>
+  </div>
+  <p>This window has been open for <b id="timer">0</b> seconds.</p>
+  <p>If the count restarts, the window reloaded.</p>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
