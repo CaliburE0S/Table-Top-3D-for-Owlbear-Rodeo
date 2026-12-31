@@ -1,13 +1,14 @@
 {
   "name": "table-top-3d",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=esm --outfile=app.js"
+    "build": "esbuild src/main.js --bundle --minify --format=esm --outfile=app.js && esbuild src/background.js --bundle --minify --format=esm --outfile=background.js"
   },
   "dependencies": {
-    "@owlbear-rodeo/sdk": "^3.1.0"
+    "@owlbear-rodeo/sdk": "^3.1.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

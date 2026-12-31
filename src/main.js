@@ -1,20 +1,785 @@
-import OBR from "@owlbear-rodeo/sdk";
+import OBR, { buildShape } from "@owlbear-rodeo/sdk";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { KEY, CHANNEL, PIECE_LAYERS, canMove, snap, insideZone } from "./shared.js";
+import { PROPS, blobTexture } from "./models.js";
+import { sound, play, unlock } from "./sounds.js";
 
-const status = document.getElementById("status");
-const timer = document.getElementById("timer");
-const started = Date.now();
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, fallback) { try { return JSON.parse(localStorage.getItem(`tt3d.${k}`)) ?? fallback; } catch { return fallback; } },
+  set(k, v) { try { localStorage.setItem(`tt3d.${k}`, JSON.stringify(v)); } catch { /* storage can be blocked */ } },
+};
+const touch = matchMedia("(pointer: coarse)").matches;
 
-setInterval(() => {
-  timer.textContent = Math.floor((Date.now() - started) / 1000);
-}, 1000);
+// ---------- renderer ----------
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "low-power" });
+view.appendChild(renderer.domElement);
+renderer.domElement.style.touchAction = "none";
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#1e2230");
+scene.add(new THREE.HemisphereLight("#ffffff", "#55504a", 2.2));
+const sun = new THREE.DirectionalLight("#ffffff", 1.2);
+sun.position.set(4, 10, 6);
+scene.add(sun);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 2000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.maxPolarAngle = Math.PI * 0.47;
+controls.minDistance = 3;
+controls.screenSpacePanning = false;
 
-OBR.onReady(() => {
-  status.textContent = "Connected to Owlbear.";
-  for (const button of document.querySelectorAll("button[data-size]")) {
-    button.addEventListener("click", async () => {
-      const [width, height] = button.dataset.size.split("x").map(Number);
-      await OBR.action.setWidth(width);
-      await OBR.action.setHeight(height);
-    });
+let low = store.get("low", false);
+function resize() {
+  const w = view.clientWidth || 1;
+  const h = view.clientHeight || 1;
+  renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio, 2));
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  requestRender();
+}
+new ResizeObserver(resize).observe(view);
+
+// ---------- draw only when something changes ----------
+let frame = 0;
+let last = 0;
+function requestRender() {
+  if (!frame) frame = requestAnimationFrame(render);
+}
+controls.addEventListener("change", requestRender);
+
+// ---------- state ----------
+let dpi = 150;
+let gridType = "SQUARE";
+let gridScale = null;
+const me = { role: "PLAYER", permissions: [], playerId: "", connectionId: "" };
+let items = [];
+let mapId = null;
+let mapRect = null; // {x, z, w, h} in squares
+let mapMesh = null;
+let mapUrl = "";
+const pieces = new Map();
+const boundsCache = new Map();
+
+async function boundsOf(item) {
+  const key = `${item.id}:${item.lastModified}:${dpi}`;
+  const cached = boundsCache.get(item.id);
+  if (cached?.key === key) return cached.value;
+  const value = await OBR.scene.items.getItemBounds([item.id]);
+  boundsCache.set(item.id, { key, value });
+  return value;
+}
+const imageSize = (item) => [
+  (item.image.width / item.grid.dpi) * Math.abs(item.scale.x),
+  (item.image.height / item.grid.dpi) * Math.abs(item.scale.y),
+];
+const yawOf = (item) => -THREE.MathUtils.degToRad(item.rotation || 0);
+
+// ---------- textures ----------
+const textures = new Map();
+function loadTexture(url, maxSize) {
+  const key = `${url}|${maxSize}`;
+  if (!textures.has(key)) {
+    textures.set(key, new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = 4;
+        resolve(texture);
+      };
+      img.onerror = () => { textures.delete(key); reject(new Error("image blocked")); };
+      img.src = url;
+    }));
   }
+  return textures.get(key);
+}
+
+// ---------- map and grid ----------
+let gridLines = null;
+let showGrid = store.get("grid", true);
+function buildGrid() {
+  if (gridLines) { scene.remove(gridLines); gridLines.geometry.dispose(); gridLines = null; }
+  if (!mapRect || !showGrid || gridType !== "SQUARE") return;
+  const { x, z, w, h } = mapRect;
+  const x0 = x - w / 2, x1 = x + w / 2, z0 = z - h / 2, z1 = z + h / 2;
+  const points = [];
+  for (let i = Math.ceil(x0); i <= x1; i++) points.push(i, 0.01, z0, i, 0.01, z1);
+  for (let j = Math.ceil(z0); j <= z1; j++) points.push(x0, 0.01, j, x1, 0.01, j);
+  const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+  gridLines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: "#000000", transparent: true, opacity: 0.3 }));
+  scene.add(gridLines);
+}
+
+async function syncMap(item) {
+  const bounds = item && (await boundsOf(item));
+  if (!item) {
+    if (mapMesh) { scene.remove(mapMesh); mapMesh = null; }
+    mapRect = null; mapUrl = "";
+    buildGrid();
+    return;
+  }
+  const [w, h] = imageSize(item);
+  const rect = { x: bounds.center.x / dpi, z: bounds.center.y / dpi, w, h };
+  const changed = !mapRect || ["x", "z", "w", "h"].some((k) => Math.abs(mapRect[k] - rect[k]) > 0.001);
+  const fresh = item.image.url !== mapUrl;
+  if (!mapMesh) {
+    mapMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#55584f" }));
+    scene.add(mapMesh);
+  }
+  mapMesh.position.set(rect.x, 0, rect.z);
+  mapMesh.scale.set(rect.w, 1, rect.h);
+  mapMesh.rotation.y = yawOf(item);
+  mapRect = rect;
+  if (changed) buildGrid();
+  if (fresh) {
+    mapUrl = item.image.url;
+    resetView(false);
+    const size = Math.min(renderer.capabilities.maxTextureSize, touch ? 2048 : 4096);
+    loadTexture(mapUrl, size).then((texture) => {
+      if (mapUrl !== item.image.url) return;
+      mapMesh.material.map = texture;
+      mapMesh.material.color.set("#ffffff");
+      mapMesh.material.needsUpdate = true;
+      requestRender();
+    }).catch(() => toast("The map image could not be loaded into 3D."));
+  }
+}
+
+function resetView(forget) {
+  if (!mapRect) return;
+  const saved = !forget && store.get(`cam.${mapId}`, null);
+  if (saved) {
+    camera.position.fromArray(saved.p);
+    controls.target.fromArray(saved.t);
+  } else {
+    const d = Math.max(mapRect.w / Math.max(camera.aspect, 0.5), mapRect.h) * 1.25 + 3;
+    controls.target.set(mapRect.x, 0, mapRect.z);
+    camera.position.set(mapRect.x, d * 0.75, mapRect.z + d * 0.66);
+  }
+  controls.maxDistance = Math.max(mapRect.w, mapRect.h) * 3 + 10;
+  controls.update();
+  requestRender();
+}
+controls.addEventListener("end", () => {
+  if (mapId) store.set(`cam.${mapId}`, { p: camera.position.toArray(), t: controls.target.toArray() });
+});
+
+// ---------- pieces ----------
+const vertexMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+const MAX_PROPS = 400;
+const propMeshes = {};
+for (const [type, def] of Object.entries(PROPS)) {
+  const mesh = new THREE.InstancedMesh(def.build(), vertexMaterial, MAX_PROPS);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.userData.ids = [];
+  propMeshes[type] = mesh;
+  scene.add(mesh);
+}
+const shadows = new THREE.InstancedMesh(
+  new THREE.PlaneGeometry(1.1, 1.1).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false }),
+  MAX_PROPS * 2,
+);
+shadows.frustumCulled = false;
+scene.add(shadows);
+
+const baseGeometry = new THREE.CylinderGeometry(0.42, 0.45, 0.1, 24).translate(0, 0.05, 0);
+const baseMaterials = {
+  hero: new THREE.MeshLambertMaterial({ color: "#3b3f52" }),
+  enemy: new THREE.MeshLambertMaterial({ color: "#8e2a2a" }),
+};
+const cardGeometry = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+
+function makePiece(item, type) {
+  const holder = new THREE.Object3D();
+  const body = new THREE.Object3D();
+  holder.add(body);
+  const piece = {
+    id: item.id, type, holder, body, size: 1,
+    x: 0, z: 0, tx: 0, tz: 0, itemX: null, itemZ: null,
+    lift: 0, tiltX: 0, tiltZ: 0, tvx: 0, tvz: 0,
+    wiggle: -1, heldBy: null, heldAt: 0, landing: false,
+    pose: "ready", url: "",
+  };
+  if (type === "standee") {
+    piece.base = new THREE.Mesh(baseGeometry, baseMaterials.hero);
+    piece.card = new THREE.Mesh(cardGeometry, new THREE.MeshBasicMaterial({ color: "#c9b98f", side: THREE.DoubleSide, alphaTest: 0.35 }));
+    piece.card.position.y = 0.1;
+    body.add(piece.base, piece.card);
+    holder.userData.id = item.id;
+    scene.add(holder);
+  }
+  pieces.set(item.id, piece);
+  return piece;
+}
+
+function removePiece(piece) {
+  if (piece.type === "standee") {
+    scene.remove(piece.holder);
+    piece.card.material.dispose();
+  }
+  pieces.delete(piece.id);
+  if (drag?.piece === piece) endDrag(true);
+}
+
+function styleStandee(piece, item) {
+  const [w, h] = imageSize(item);
+  piece.size = Math.max(w, h) || 1;
+  const width = piece.size * 0.95; // never wider than the base
+  const height = width / (w / h || 1);
+  piece.base.scale.set(piece.size, 1, piece.size);
+  piece.base.material = me.role === "GM" && item.metadata[KEY.enemy] ? baseMaterials.enemy : baseMaterials.hero;
+  const squash = piece.pose === "crouch" ? 0.62 : 1;
+  piece.card.scale.set(width, height * squash, 1);
+  const prone = piece.pose === "prone";
+  piece.card.rotation.set(prone ? -Math.PI / 2 : -0.3, 0, 0);
+  piece.card.position.set(0, prone ? 0.13 : 0.1, prone ? height / 2 : 0);
+  const material = piece.card.material;
+  const ghost = !item.visible;
+  material.transparent = ghost;
+  material.opacity = ghost ? 0.4 : 1;
+  material.needsUpdate = true;
+  if (piece.url !== item.image.url) {
+    piece.url = item.image.url;
+    loadTexture(piece.url, 512).then((texture) => {
+      material.map = texture;
+      material.color.set("#ffffff");
+      material.needsUpdate = true;
+      requestRender();
+    }).catch(() => toast(`Couldn't load the art for ${item.text?.plainText || item.name}.`));
+  }
+}
+
+function onMap(center, margin = 2) {
+  if (!mapRect) return false;
+  return Math.abs(center.x / dpi - mapRect.x) <= mapRect.w / 2 + margin && Math.abs(center.y / dpi - mapRect.z) <= mapRect.h / 2 + margin;
+}
+
+async function syncPieces() {
+  const seen = new Set();
+  for (const item of items) {
+    if (item.id === mapId || item.attachedTo) continue;
+    const prop = item.metadata[KEY.prop];
+    const standee = !prop && item.type === "IMAGE" && PIECE_LAYERS.includes(item.layer);
+    if (!(prop && PROPS[prop]) && !standee) continue;
+    if (!item.visible && me.role !== "GM") continue; // hidden stays hidden
+    const bounds = await boundsOf(item);
+    if (!onMap(bounds.center)) continue;
+    seen.add(item.id);
+    let piece = pieces.get(item.id);
+    const type = standee ? "standee" : prop;
+    if (piece && piece.type !== type) { removePiece(piece); piece = null; }
+    const isNew = !piece;
+    if (isNew) piece = makePiece(item, type);
+    piece.item = item;
+    const x = bounds.center.x / dpi;
+    const z = bounds.center.y / dpi;
+    const pose = item.metadata[KEY.pose] || "ready";
+    if (!isNew && piece.pose !== pose) { piece.wiggle = 0; play("wood"); }
+    piece.pose = pose;
+    if (standee) styleStandee(piece, item);
+    else {
+      piece.body.rotation.y = yawOf(item);
+      const def = PROPS[prop];
+      piece.size = 1;
+      piece.body.scale.set((item.width * item.scale.x) / dpi / def.w || 1, 1, prop === "wall" ? 1 : (item.height * item.scale.y) / dpi / def.h || 1);
+    }
+    // React only when the saved position changes, not on every scene update.
+    const moved = piece.itemX === null || Math.hypot(x - piece.itemX, z - piece.itemZ) > 0.01;
+    piece.itemX = x;
+    piece.itemZ = z;
+    if (moved && !piece.heldBy) {
+      if (isNew) { piece.x = piece.tx = x; piece.z = piece.tz = z; }
+      else if (Math.hypot(x - piece.tx, z - piece.tz) > 0.02) {
+        piece.tx = x; piece.tz = z; piece.landing = true;
+      }
+    }
+  }
+  for (const piece of [...pieces.values()]) if (!seen.has(piece.id)) removePiece(piece);
+}
+
+// ---------- smoke and darkness ----------
+const zoneGroup = new THREE.Group();
+scene.add(zoneGroup);
+const puffGeometry = new THREE.IcosahedronGeometry(1, 1);
+const domeGeometry = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+const smokeMaterial = new THREE.MeshLambertMaterial({ color: "#c4c4c8", transparent: true, opacity: 0.42, depthWrite: false });
+const darkPlayer = new THREE.MeshBasicMaterial({ color: "#050508", transparent: true, opacity: 0.97 });
+const darkGM = new THREE.MeshBasicMaterial({ color: "#050508", transparent: true, opacity: 0.45, depthWrite: false });
+let zoneKey = "";
+let zoneAreas = [];
+
+function keepHeroVisible(p) {
+  const covered = !p.item.metadata[KEY.enemy] && p.item.layer === "CHARACTER"
+    && zoneAreas.some((a) => insideZone({ x: p.x * dpi, y: p.z * dpi }, a.zone, a.bounds));
+  const material = p.card.material;
+  const transparent = covered || !p.item.visible;
+  if (material.depthTest === !covered && material.transparent === transparent) return;
+  material.depthTest = !covered;
+  material.transparent = transparent;
+  material.needsUpdate = true;
+  p.card.renderOrder = covered ? 10 : 0;
+}
+
+async function syncZones() {
+  const zones = items.filter((i) => i.metadata[KEY.zone] && (i.visible || me.role === "GM"));
+  const key = zones.map((z) => `${z.id}:${z.lastModified}:${z.metadata[KEY.zone]}`).join() + me.role + dpi;
+  if (key === zoneKey) return;
+  zoneKey = key;
+  const built = [];
+  const areas = [];
+  for (const zone of zones) {
+    const b = await boundsOf(zone);
+    areas.push({ zone, bounds: b });
+    const x = b.center.x / dpi, z = b.center.y / dpi, rx = b.width / dpi / 2, rz = b.height / dpi / 2;
+    if (zone.metadata[KEY.zone] === "darkness") {
+      const round = zone.shapeType === "CIRCLE";
+      const mesh = new THREE.Mesh(round ? domeGeometry : new THREE.BoxGeometry(2, 1, 2).translate(0, 0.5, 0), me.role === "GM" ? darkGM : darkPlayer);
+      mesh.position.set(x, 0, z);
+      mesh.scale.set(rx, 2, rz);
+      built.push(mesh);
+    } else {
+      const count = Math.min(60, Math.max(6, Math.round(rx * rz * 2.5)));
+      const puffs = new THREE.InstancedMesh(puffGeometry, smokeMaterial, count);
+      const m = new THREE.Object3D();
+      for (let i = 0; i < count; i++) {
+        const r = Math.sqrt((i + 0.5) / count) * 0.85, a = i * 2.39996;
+        const s = 0.55 + ((i * 7) % 5) * 0.08;
+        m.position.set(x + Math.cos(a) * r * rx, 0.45 + ((i * 3) % 4) * 0.22, z + Math.sin(a) * r * rz);
+        m.scale.setScalar(s);
+        m.updateMatrix();
+        puffs.setMatrixAt(i, m.matrix);
+      }
+      built.push(puffs);
+    }
+  }
+  zoneAreas = areas;
+  zoneGroup.clear();
+  if (built.length) zoneGroup.add(...built);
+}
+
+// ---------- scene sync ----------
+let syncing = false;
+let syncAgain = false;
+async function sync() {
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  try {
+    do {
+      syncAgain = false;
+      const map = items.find((i) => i.id === mapId && i.type === "IMAGE" && (i.visible || me.role === "GM"));
+      await syncMap(map);
+      await syncPieces();
+      await syncZones();
+      showEmptyState(map);
+    } while (syncAgain);
+  } catch (error) {
+    console.error(error);
+    toast("Couldn't read the scene. Close and reopen the window.");
+  } finally {
+    syncing = false;
+    requestRender();
+  }
+}
+
+function showEmptyState(map) {
+  const box = $("empty");
+  box.hidden = !!map;
+  if (map) return;
+  const maps = me.role === "GM" ? items.filter((i) => i.layer === "MAP" && i.type === "IMAGE") : [];
+  $("emptyText").textContent = me.role === "GM"
+    ? "Right-click a map in Owlbear and pick Send to 3D, or choose one here."
+    : "Waiting for the GM to send a map.";
+  $("mapList").replaceChildren(...maps.map((m) => {
+    const button = document.createElement("button");
+    button.textContent = m.name || "Map";
+    button.onclick = () => OBR.scene.setMetadata({ [KEY.map]: m.id });
+    return button;
+  }));
+}
+
+// ---------- animation ----------
+const dummy = new THREE.Object3D();
+function animate(dt, now) {
+  let active = false;
+  for (const p of pieces.values()) {
+    if (p.heldBy && p.heldBy !== "me" && now - p.heldAt > 5000) { p.heldBy = null; p.landing = true; }
+    const ease = 1 - Math.exp(-dt * 16);
+    const px = p.x, pz = p.z;
+    p.x += (p.tx - p.x) * ease;
+    p.z += (p.tz - p.z) * ease;
+    const liftTo = p.heldBy ? 0.5 : p.landing && Math.hypot(p.tx - p.x, p.tz - p.z) > 0.3 ? 0.35 : 0;
+    p.lift += (liftTo - p.lift) * ease;
+    // A damped spring: lean with the movement, then swing back.
+    const clamp = (v) => Math.max(-0.35, Math.min(0.35, v));
+    const leanX = clamp(((p.z - pz) / dt) * 0.045);
+    const leanZ = clamp((-(p.x - px) / dt) * 0.045);
+    p.tvx += ((leanX - p.tiltX) * 130 - p.tvx * 9) * dt;
+    p.tvz += ((leanZ - p.tiltZ) * 130 - p.tvz * 9) * dt;
+    p.tiltX += p.tvx * dt;
+    p.tiltZ += p.tvz * dt;
+    if (p.landing && !p.heldBy && p.lift < 0.04 && Math.hypot(p.tx - p.x, p.tz - p.z) < 0.08) {
+      p.landing = false;
+      p.wiggle = 0;
+      play(PROPS[p.type]?.sound ?? "wood");
+    }
+    let shake = 0, squash = 1;
+    if (p.wiggle >= 0) {
+      p.wiggle += dt;
+      shake = Math.sin(p.wiggle * 40) * 0.13 * Math.exp(-p.wiggle * 9);
+      squash = 1 - 0.1 * Math.exp(-p.wiggle * 14);
+      if (p.wiggle > 0.5) p.wiggle = -1;
+    }
+    const busy = p.heldBy || p.landing || p.wiggle >= 0 || Math.abs(p.tx - p.x) + Math.abs(p.tz - p.z) > 0.002
+      || p.lift > 0.002 || Math.abs(p.tiltX) + Math.abs(p.tiltZ) + Math.abs(p.tvx) + Math.abs(p.tvz) > 0.004;
+    if (!busy) { p.x = p.tx; p.z = p.tz; p.lift = p.tiltX = p.tiltZ = p.tvx = p.tvz = 0; }
+    else active = true;
+    p.holder.position.set(p.x, p.lift, p.z);
+    p.holder.rotation.set(p.tiltX, 0, p.tiltZ + shake);
+    p.holder.scale.set(1, squash, 1);
+  }
+  return active;
+}
+
+function placeInstances() {
+  for (const mesh of Object.values(propMeshes)) { mesh.count = 0; mesh.userData.ids.length = 0; }
+  let s = 0;
+  for (const p of pieces.values()) {
+    const mesh = propMeshes[p.type];
+    if (mesh) {
+      if (mesh.count < MAX_PROPS) {
+        p.holder.updateMatrixWorld(true);
+        mesh.userData.ids[mesh.count] = p.id;
+        mesh.setMatrixAt(mesh.count++, p.body.matrixWorld);
+      }
+    } else {
+      // Turn standees to face the camera.
+      p.holder.getWorldPosition(dummy.position);
+      p.body.rotation.y = Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
+      keepHeroVisible(p);
+    }
+    dummy.position.set(p.x, 0.02, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(p.size * (1 - p.lift * 0.4));
+    dummy.updateMatrix();
+    shadows.setMatrixAt(s++, dummy.matrix);
+  }
+  shadows.count = s;
+  shadows.instanceMatrix.needsUpdate = true;
+  for (const mesh of Object.values(propMeshes)) {
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }
+}
+
+let stats = false;
+function render(now) {
+  frame = 0;
+  const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016);
+  last = now;
+  const started = performance.now();
+  const active = animate(dt, now);
+  placeInstances();
+  renderer.render(scene, camera);
+  updateLabel();
+  if (stats) {
+    const info = renderer.info.render;
+    $("stats").textContent = `${info.calls} draw calls · ${info.triangles} triangles · ${(performance.now() - started).toFixed(1)} ms`;
+  }
+  if (active) requestRender();
+  else last = 0;
+}
+
+// ---------- picking, dragging, menus ----------
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const hit = new THREE.Vector3();
+let drag = null;
+let lastTap = { id: null, time: 0 };
+
+function aim(event) {
+  const r = renderer.domElement.getBoundingClientRect();
+  pointer.set(((event.clientX - r.left) / r.width) * 2 - 1, -((event.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+}
+function pick(event) {
+  aim(event);
+  const targets = [...Object.values(propMeshes), ...[...pieces.values()].filter((p) => p.type === "standee").map((p) => p.holder)];
+  const [first] = raycaster.intersectObjects(targets, true);
+  if (!first) return null;
+  if (first.object.isInstancedMesh) return pieces.get(first.object.userData.ids[first.instanceId]) ?? null;
+  return pieces.get(first.object.parent.parent.userData.id) ?? null;
+}
+
+// Capture phase on the parent, so this runs before the camera controls.
+view.addEventListener("pointerdown", (event) => {
+  unlock();
+  if (event.target !== renderer.domElement) return; // menu and message buttons
+  hideMenu();
+  if (!event.isPrimary) { if (drag && !drag.moving) drag = null; return; }
+  const piece = pick(event);
+  if (!piece) return;
+  controls.enabled = false;
+  raycaster.ray.intersectPlane(ground, hit);
+  drag = {
+    piece, button: event.button, startX: event.clientX, startY: event.clientY, moving: false,
+    dx: piece.x - hit.x, dz: piece.z - hit.z, sent: 0, fromX: piece.x, fromZ: piece.z, spaces: null,
+  };
+}, { capture: true });
+
+window.addEventListener("pointermove", (event) => {
+  if (!drag || !event.isPrimary || drag.button !== 0) return;
+  const { piece } = drag;
+  if (!drag.moving) {
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 7) return;
+    if (piece.heldBy || !canMove(piece.item, me)) { toast("You can't move that piece."); drag = null; controls.enabled = true; return; }
+    drag.moving = true;
+    piece.heldBy = "me";
+    play("pickup");
+    send(piece, "start");
+  }
+  aim(event);
+  if (!raycaster.ray.intersectPlane(ground, hit)) return;
+  piece.tx = hit.x + drag.dx;
+  piece.tz = hit.z + drag.dz;
+  drag.lastX = event.clientX;
+  drag.lastY = event.clientY;
+  if (performance.now() - drag.sent > 90) { send(piece, "move"); measure(); drag.sent = performance.now(); }
+  updateLabel();
+  requestRender();
+});
+
+window.addEventListener("pointerup", (event) => {
+  if (!event.isPrimary) return;
+  controls.enabled = true;
+  if (!drag) return;
+  const { piece, moving, button } = drag;
+  if (moving) return endDrag(false);
+  drag = null;
+  if (button === 2) return showMenu(piece, event);
+  const now = performance.now();
+  if (lastTap.id === piece.id && now - lastTap.time < 400) { showMenu(piece, event); lastTap.id = null; }
+  else lastTap = { id: piece.id, time: now };
+});
+window.addEventListener("pointercancel", () => { controls.enabled = true; if (drag?.moving) endDrag(true); drag = null; });
+view.addEventListener("contextmenu", (event) => event.preventDefault());
+
+function send(piece, phase, x = piece.tx, z = piece.tz) {
+  OBR.broadcast.sendMessage(CHANNEL, { id: piece.id, phase, x, z }).catch(() => {});
+}
+
+async function measure() {
+  const d = drag;
+  if (!d) return;
+  const [x, z] = gridType === "SQUARE" ? snap(d.piece.tx, d.piece.tz, d.piece.size, d.piece.type) : [d.piece.tx, d.piece.tz];
+  const spaces = await OBR.scene.grid.getDistance({ x: d.fromX * dpi, y: d.fromZ * dpi }, { x: x * dpi, y: z * dpi });
+  if (drag !== d) return;
+  d.spaces = Math.round(spaces * 10) / 10;
+  updateLabel();
+}
+
+function updateLabel() {
+  const label = $("distance");
+  label.hidden = !(drag?.moving && drag.spaces !== null);
+  if (label.hidden) return;
+  const each = gridScale?.parsed;
+  const extra = each?.unit ? ` · ${Math.round(drag.spaces * each.multiplier * 100) / 100} ${each.unit}` : "";
+  label.textContent = `${drag.spaces} ${drag.spaces === 1 ? "space" : "spaces"}${extra}`;
+  const r = view.getBoundingClientRect();
+  label.style.left = `${drag.lastX - r.left}px`;
+  label.style.top = `${drag.lastY - r.top - 48}px`;
+}
+
+async function endDrag(cancelled) {
+  const d = drag;
+  drag = null;
+  controls.enabled = true;
+  if (!d?.moving) return;
+  const { piece } = d;
+  let [x, z] = [piece.tx, piece.tz];
+  if (cancelled) [x, z] = [piece.itemX, piece.itemZ];
+  else if (gridType === "SQUARE") [x, z] = snap(x, z, piece.size, piece.type);
+  piece.tx = x;
+  piece.tz = z;
+  piece.heldBy = null;
+  piece.landing = true;
+  send(piece, "end", x, z);
+  updateLabel();
+  requestRender();
+  const dx = (x - piece.itemX) * dpi;
+  const dy = (z - piece.itemZ) * dpi;
+  if (cancelled || (!dx && !dy) || !pieces.has(piece.id)) return;
+  try {
+    await OBR.scene.items.updateItems([piece.id], (drafts) => {
+      for (const item of drafts) item.position = { x: item.position.x + dx, y: item.position.y + dy };
+    });
+  } catch {
+    piece.tx = piece.itemX;
+    piece.tz = piece.itemZ;
+    toast("Owlbear didn't allow that move.");
+    requestRender();
+  }
+}
+
+function onDragMessage({ data, connectionId }) {
+  const piece = pieces.get(data?.id);
+  if (!piece || piece.heldBy === "me" || !Number.isFinite(data.x) || !Number.isFinite(data.z)) return;
+  if (piece.heldBy && piece.heldBy !== connectionId) return;
+  piece.tx = data.x;
+  piece.tz = data.z;
+  if (data.phase === "end") { piece.heldBy = null; piece.landing = true; }
+  else { piece.heldBy = connectionId; piece.heldAt = performance.now(); }
+  requestRender();
+}
+
+function update(piece, change) {
+  return OBR.scene.items.updateItems([piece.id], (drafts) => { for (const d of drafts) change(d); })
+    .catch(() => toast("Owlbear didn't allow that change."));
+}
+
+function showMenu(piece, event) {
+  const menu = $("menu");
+  const entries = [];
+  const allowed = canMove(piece.item, me);
+  if (piece.type === "standee") {
+    if (allowed) {
+      for (const [pose, label] of [["ready", "Ready to fight"], ["crouch", "Crouch"], ["prone", "Prone"]]) {
+        entries.push([`${piece.pose === pose ? "● " : ""}${label}`, () => update(piece, (d) => {
+          if (pose === "ready") delete d.metadata[KEY.pose];
+          else d.metadata[KEY.pose] = pose;
+        })]);
+      }
+    }
+    if (me.role === "GM" && piece.item.layer === "CHARACTER") {
+      const enemy = !!piece.item.metadata[KEY.enemy];
+      entries.push([enemy ? "Unmark enemy" : "Mark as enemy", () => update(piece, (d) => {
+        if (enemy) delete d.metadata[KEY.enemy];
+        else d.metadata[KEY.enemy] = true;
+      })]);
+    }
+  } else {
+    if (allowed) entries.push(["Turn", () => update(piece, (d) => {
+      // Turn around the middle of the piece, wherever its anchor point is.
+      const cx = piece.itemX * dpi, cy = piece.itemZ * dpi;
+      const x = d.position.x - cx, y = d.position.y - cy;
+      d.position = { x: cx - y, y: cy + x };
+      d.rotation = (d.rotation + 90) % 360;
+    })]);
+    if (me.role === "GM") entries.push(["Remove", () => OBR.scene.items.deleteItems([piece.id])]);
+  }
+  if (!entries.length) return;
+  menu.replaceChildren(...entries.map(([label, run]) => {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = () => { hideMenu(); run(); };
+    return button;
+  }));
+  menu.hidden = false;
+  const r = view.getBoundingClientRect();
+  menu.style.left = `${Math.min(event.clientX - r.left, r.width - menu.offsetWidth - 4)}px`;
+  menu.style.top = `${Math.max(4, Math.min(event.clientY - r.top, r.height - menu.offsetHeight - 4))}px`;
+}
+function hideMenu() { $("menu").hidden = true; }
+
+// ---------- add props (GM) ----------
+async function addProp(type) {
+  if (!mapRect) return toast("Send a map to 3D first.");
+  const def = PROPS[type];
+  let [x, z] = snap(controls.target.x, controls.target.z, 1);
+  // Take the nearest free square on the map.
+  const taken = (ax, az) => [...pieces.values()].some((p) => Math.hypot(p.tx - ax, p.tz - az) < Math.max(0.4, p.size * 0.7));
+  const offsets = [];
+  for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) offsets.push([i, j]);
+  offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  const free = offsets.find(([i, j]) => onMap({ x: (x + i) * dpi, y: (z + j) * dpi }, 0) && !taken(x + i, z + j));
+  if (free) { x += free[0]; z += free[1]; }
+  if (type === "wall") z += 0.5;
+  const w = def.w * dpi, h = def.h * dpi;
+  const corner = def.shape === "RECTANGLE";
+  const shape = buildShape()
+    .shapeType(def.shape).width(w).height(h)
+    .position({ x: x * dpi - (corner ? w / 2 : 0), y: z * dpi - (corner ? h / 2 : 0) })
+    .layer("PROP").name(def.label).metadata({ [KEY.prop]: type })
+    .fillColor(type === "pillar" || type === "wall" ? "#8e8a82" : "#8a5a2e").fillOpacity(1)
+    .strokeColor("#2b2b2b").strokeWidth(3)
+    .build();
+  await OBR.scene.items.addItems([shape]).catch(() => toast("Couldn't add that prop."));
+}
+
+// ---------- toolbar ----------
+let toastTimer = 0;
+function toast(text) {
+  const box = $("toast");
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, 3500);
+}
+async function setSize(value) {
+  const [width, height] = value.split("x").map(Number);
+  await OBR.action.setWidth(width);
+  await OBR.action.setHeight(height);
+}
+function label() {
+  $("grid").textContent = showGrid ? "Grid: on" : "Grid: off";
+  $("mute").textContent = sound.muted ? "Sound: off" : "Sound: on";
+  $("quality").textContent = low ? "Quality: low" : "Quality: high";
+}
+sound.muted = store.get("muted", false);
+$("size").value = store.get("size", "600x500");
+$("grid").onclick = () => { showGrid = !showGrid; store.set("grid", showGrid); buildGrid(); label(); requestRender(); };
+$("mute").onclick = () => { sound.muted = !sound.muted; store.set("muted", sound.muted); label(); unlock(); };
+$("quality").onclick = () => { low = !low; store.set("low", low); label(); resize(); };
+$("reset").onclick = () => resetView(true);
+$("statsButton").onclick = () => { stats = !stats; $("stats").hidden = !stats; requestRender(); };
+$("size").onchange = (e) => { store.set("size", e.target.value); setSize(e.target.value); };
+$("add").onchange = (e) => { if (e.target.value) addProp(e.target.value); e.target.value = ""; };
+for (const [type, def] of Object.entries(PROPS)) $("add").add(new Option(def.label, type));
+label();
+
+// ---------- connect to Owlbear ----------
+let unsubscribe = [];
+async function openScene(ready) {
+  unsubscribe.forEach((off) => off());
+  unsubscribe = [];
+  items = [];
+  mapId = null;
+  if (!ready) return sync();
+  const grid = OBR.scene.grid;
+  [dpi, gridType, gridScale] = await Promise.all([grid.getDpi(), grid.getType(), grid.getScale()]);
+  unsubscribe = [
+    OBR.scene.items.onChange((next) => { items = next; sync(); }),
+    OBR.scene.onMetadataChange((meta) => { mapId = meta[KEY.map] ?? null; sync(); }),
+    grid.onChange((g) => { dpi = g.dpi; gridType = g.type; boundsCache.clear(); zoneKey = ""; buildGrid(); grid.getScale().then((s) => { gridScale = s; }); sync(); }),
+  ];
+  const [meta, current] = await Promise.all([OBR.scene.getMetadata(), OBR.scene.items.getItems()]);
+  mapId = meta[KEY.map] ?? null;
+  items = current;
+  sync();
+}
+
+OBR.onReady(async () => {
+  [me.role, me.permissions, me.playerId, me.connectionId] = await Promise.all([
+    OBR.player.getRole(), OBR.room.getPermissions(), OBR.player.getId(), OBR.player.getConnectionId(),
+  ]);
+  const showRole = () => { $("add").hidden = me.role !== "GM"; };
+  showRole();
+  OBR.player.onChange((player) => {
+    if (player.role !== me.role) { me.role = player.role; showRole(); zoneKey = ""; sync(); }
+  });
+  OBR.room.onPermissionsChange((permissions) => { me.permissions = permissions; });
+  OBR.broadcast.onMessage(CHANNEL, onDragMessage);
+  setSize($("size").value);
+  OBR.scene.onReadyChange(openScene);
+  openScene(await OBR.scene.isReady());
 });

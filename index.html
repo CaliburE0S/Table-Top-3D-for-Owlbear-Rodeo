@@ -5,30 +5,49 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Table Top 3D</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #1e2230; color: #e8e8f0;
-    font: 15px system-ui, sans-serif; }
-  main { box-sizing: border-box; height: 100%; padding: 16px; display: flex;
-    flex-direction: column; align-items: center; justify-content: center;
-    gap: 12px; text-align: center; border: 3px dashed #bb99ff; }
-  h1 { margin: 0; font-size: 20px; }
-  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #bb99ff;
-    background: transparent; color: inherit; cursor: pointer; }
-  p { margin: 0; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1e2230; color: #e8e8f0;
+    font: 13px system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+  body { display: flex; flex-direction: column; }
+  [hidden] { display: none !important; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: #2a2f42; }
+  button, select { font: inherit; color: inherit; background: #1e2230; border: 1px solid #5a5f7a;
+    border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+  #view { position: relative; flex: 1; min-height: 0; }
+  #view canvas { display: block; position: absolute; inset: 0; }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 24px;
+    align-items: center; justify-content: center; text-align: center; }
+  #menu { position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 5px;
+    background: #2a2f42; border: 1px solid #bb99ff; border-radius: 8px; z-index: 3; }
+  #menu button { text-align: left; padding: 9px 14px; }
+  #distance, #toast, #stats { position: absolute; background: #111420ee; border-radius: 6px;
+    padding: 5px 9px; pointer-events: none; z-index: 2; white-space: nowrap; }
+  #distance { transform: translateX(-50%); font-weight: 700; font-size: 15px; }
+  #toast { left: 50%; bottom: 10px; transform: translateX(-50%); white-space: normal; width: max-content; max-width: 90%; }
+  #stats { left: 6px; top: 6px; }
 </style>
 </head>
 <body>
-<main>
-  <h1>Table Top 3D: window test</h1>
-  <p id="status">Connecting to Owlbear…</p>
-  <div>
-    <button data-size="420x360">Small</button>
-    <button data-size="600x500">Medium</button>
-    <button data-size="860x680">Large</button>
-    <button data-size="1400x1000">Extra large (PC)</button>
-  </div>
-  <p>This window has been open for <b id="timer">0</b> seconds.</p>
-  <p>If the count restarts, the window reloaded.</p>
-</main>
+<nav>
+  <select id="add" hidden aria-label="Add prop"><option value="">+ Add prop</option></select>
+  <button id="reset">Reset view</button>
+  <button id="grid">Grid</button>
+  <button id="mute">Sound</button>
+  <button id="quality">Quality</button>
+  <select id="size" aria-label="Window size">
+    <option value="420x360">Small</option>
+    <option value="600x500">Medium</option>
+    <option value="860x680">Large</option>
+    <option value="1400x1000">Extra large (PC)</option>
+  </select>
+  <button id="statsButton">Stats</button>
+</nav>
+<div id="view">
+  <div id="empty"><p id="emptyText">Connecting to Owlbear…</p><div id="mapList"></div></div>
+  <div id="menu" hidden></div>
+  <div id="distance" hidden></div>
+  <div id="toast" hidden></div>
+  <div id="stats" hidden></div>
+</div>
 <script type="module" src="./app.js"></script>
 </body>
 </html>

@@ -1,0 +1,55 @@
+// Names, rules and small helpers used by both the window and the background script.
+export const NS = "com.tabletop3d";
+export const KEY = {
+  map: `${NS}/map`,      // scene: id of the map shown in 3D
+  prop: `${NS}/prop`,    // item: "pillar" | "barrel" | "box" | "wall"
+  pose: `${NS}/pose`,    // item: "crouch" | "prone" (absent = ready to fight)
+  zone: `${NS}/zone`,    // item: "smoke" | "darkness"
+  enemy: `${NS}/enemy`,  // item: true
+  auto: `${NS}/auto`,    // item: "hidden" | "revealed", set by auto-hide
+};
+export const CHANNEL = `${NS}/drag`;
+export const PIECE_LAYERS = ["CHARACTER", "MOUNT", "PROP"];
+
+// Follow the room's own Owlbear permissions.
+export function canMove(item, { role, permissions, playerId }) {
+  if (item.locked) return false;
+  if (role === "GM") return true;
+  if (!permissions.includes(`${item.layer}_UPDATE`)) return false;
+  if (item.layer === "CHARACTER" && permissions.includes("CHARACTER_OWNER_ONLY")) {
+    return item.createdUserId === playerId;
+  }
+  return true;
+}
+
+export function insideZone(point, zone, bounds) {
+  const rx = bounds.width / 2;
+  const ry = bounds.height / 2;
+  if (!rx || !ry) return false;
+  const dx = (point.x - bounds.center.x) / rx;
+  const dy = (point.y - bounds.center.y) / ry;
+  if (zone.shapeType === "CIRCLE") return dx * dx + dy * dy <= 1;
+  return Math.abs(dx) <= 1 && Math.abs(dy) <= 1;
+}
+
+// Decide what auto-hide should do with one enemy. Returns null for "leave it".
+// A token the GM hid by hand is never revealed, and a manual reveal is respected.
+export function autoHideStep(item, covered) {
+  const state = item.metadata[KEY.auto];
+  const enemy = !!item.metadata[KEY.enemy];
+  if (enemy && covered) {
+    if (!state && item.visible) return { visible: false, state: "hidden" };
+    if (state === "hidden" && item.visible) return { visible: true, state: "revealed" };
+    return null;
+  }
+  if (state === "hidden") return { visible: true, state: undefined };
+  if (state === "revealed") return { visible: item.visible, state: undefined };
+  return null;
+}
+
+// Snap a center point, measured in grid squares.
+export function snap(x, z, size, propType) {
+  if (propType === "wall") return [Math.round(x * 2) / 2, Math.round(z * 2) / 2];
+  const one = (v) => (Math.round(size) % 2 === 0 && size >= 1.5 ? Math.round(v) : Math.floor(v) + 0.5);
+  return [one(x), one(z)];
+}
