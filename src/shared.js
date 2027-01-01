@@ -3,11 +3,24 @@ export const NS = "com.tabletop3d";
 export const KEY = {
   map: `${NS}/map`,      // scene: id of the map shown in 3D
   prop: `${NS}/prop`,    // item: id from props/catalog.json
+  mini: `${NS}/mini`,    // item: a name in MINIS, or "none"; absent = match by token name
   pose: `${NS}/pose`,    // item: "crouch" | "prone" (absent = ready to fight)
   zone: `${NS}/zone`,    // item: "smoke" | "darkness"
   enemy: `${NS}/enemy`,  // item: true
   auto: `${NS}/auto`,    // item: "hidden" | "revealed", set by auto-hide
 };
+export const MINIS = { altair: "Altair", amelie: "Amelie", talu: "Talu", wolfwood: "Wolfwood" };
+
+// Which mini a token uses: the one picked for it, else one whose name it carries.
+export function miniFor(item) {
+  if (item.layer !== "CHARACTER") return null;
+  const picked = item.metadata[KEY.mini];
+  if (picked) return MINIS[picked] ? picked : null;
+  if (item.metadata[KEY.enemy]) return null;
+  const name = `${item.text?.plainText ?? ""} ${item.name ?? ""}`.toLowerCase();
+  return Object.keys(MINIS).find((id) => new RegExp(`\\b${id}\\b`).test(name.replace(/_/g, " "))) ?? null;
+}
+
 export const CHANNEL = `${NS}/drag`;
 export const PIECE_LAYERS = ["CHARACTER", "MOUNT", "PROP"];
 

@@ -1,8 +1,9 @@
 import OBR, { buildShape } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
+import { loadMini } from "./minis.js";
 import { sound, play, unlock } from "./sounds.js";
 
 const $ = (id) => document.getElementById(id);
@@ -19,10 +20,14 @@ view.appendChild(renderer.domElement);
 renderer.domElement.style.touchAction = "none";
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#1e2230");
-scene.add(new THREE.HemisphereLight("#ffffff", "#55504a", 2.2));
+const sky = new THREE.HemisphereLight("#ffffff", "#55504a", 2.2);
+scene.add(sky);
 const sun = new THREE.DirectionalLight("#ffffff", 1.2);
 sun.position.set(4, 10, 6);
 scene.add(sun);
+// Layer 1 is drawn last, over smoke and darkness, for the party's own minis.
+sky.layers.enable(1);
+sun.layers.enable(1);
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 2000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.maxPolarAngle = Math.PI * 0.47;
@@ -226,7 +231,7 @@ function makePiece(item, type) {
     x: 0, z: 0, tx: 0, tz: 0, itemX: null, itemZ: null,
     lift: 0, tiltX: 0, tiltZ: 0, tvx: 0, tvz: 0,
     wiggle: -1, heldBy: null, heldAt: 0, landing: false,
-    pose: "ready", url: "",
+    pose: "ready", url: "", mini: null, miniKey: "",
   };
   if (type === "standee") {
     piece.base = new THREE.Mesh(baseGeometry, baseMaterials.hero);
@@ -244,6 +249,7 @@ function removePiece(piece) {
   if (piece.type === "standee") {
     scene.remove(piece.holder);
     piece.card.material.dispose();
+    dropMini(piece);
   }
   pieces.delete(piece.id);
   if (drag?.piece === piece) endDrag(true);
@@ -266,6 +272,7 @@ function styleStandee(piece, item) {
   material.transparent = ghost;
   material.opacity = ghost ? 0.4 : 1;
   material.needsUpdate = true;
+  styleMini(piece, item);
   if (piece.url !== item.image.url) {
     piece.url = item.image.url;
     loadTexture(piece.url, 512).then((texture) => {
@@ -275,6 +282,47 @@ function styleStandee(piece, item) {
       requestRender();
     }).catch(() => toast(`Couldn't load the art for ${item.text?.plainText || item.name}.`));
   }
+}
+
+function dropMini(piece) {
+  if (!piece.mini) return;
+  piece.body.remove(piece.mini);
+  piece.mini.traverse((o) => { if (o.isMesh) o.material.dispose(); });
+  piece.mini = null;
+}
+
+function fadeMini(piece) {
+  const ghost = !piece.item.visible;
+  piece.mini?.traverse((o) => {
+    if (!o.isMesh || o.material.transparent === ghost) return;
+    o.material.transparent = ghost;
+    o.material.opacity = ghost ? 0.4 : 1;
+    o.material.needsUpdate = true;
+  });
+}
+
+function styleMini(piece, item) {
+  const name = miniFor(item);
+  const key = name ? `${name}-${piece.pose}` : "";
+  piece.mini?.scale.setScalar(piece.size * 1.3);
+  fadeMini(piece);
+  piece.card.visible = !piece.mini;
+  if (piece.miniKey === key) return;
+  piece.miniKey = key;
+  if (!name) { dropMini(piece); piece.card.visible = true; return; }
+  loadMini(name, piece.pose).then((model) => {
+    if (piece.miniKey !== key || pieces.get(piece.id) !== piece) return;
+    dropMini(piece);
+    piece.mini = model;
+    model.position.y = 0.1;
+    model.scale.setScalar(piece.size * 1.3);
+    piece.body.add(model);
+    piece.card.visible = false;
+    fadeMini(piece);
+    requestRender();
+    // Have the other poses ready so switching is instant.
+    for (const pose of ["ready", "crouch", "prone"]) loadMini(name, pose).catch(() => {});
+  }).catch(() => { piece.miniKey = ""; toast(`${MINIS[name]}'s mini didn't load.`); });
 }
 
 function onMap(center, margin = 2) {
@@ -345,6 +393,7 @@ let zoneAreas = [];
 function keepHeroVisible(p) {
   const covered = !p.item.metadata[KEY.enemy] && p.item.layer === "CHARACTER"
     && zoneAreas.some((a) => insideZone({ x: p.x * dpi, y: p.z * dpi }, a.zone, a.bounds));
+  p.mini?.traverse((o) => o.layers.set(covered ? 1 : 0));
   const material = p.card.material;
   const transparent = covered || !p.item.visible;
   if (material.depthTest === !covered && material.transparent === transparent) return;
@@ -490,7 +539,8 @@ function placeInstances() {
     } else if (p.type === "standee") {
       // Turn standees to face the camera.
       p.holder.getWorldPosition(dummy.position);
-      p.body.rotation.y = Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
+      // Flat art turns to face the camera; a mini keeps its own facing.
+      p.body.rotation.y = p.mini ? yawOf(p.item) : Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
       keepHeroVisible(p);
     }
     dummy.position.set(p.x, 0.03, p.z);
@@ -516,6 +566,17 @@ function render(now) {
   const active = animate(dt, now);
   placeInstances();
   renderer.render(scene, camera);
+  if (zoneAreas.length && [...pieces.values()].some((p) => p.mini)) {
+    const { background } = scene;
+    scene.background = null;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    camera.layers.set(1);
+    renderer.render(scene, camera);
+    camera.layers.set(0);
+    renderer.autoClear = true;
+    scene.background = background;
+  }
   updateLabel();
   if (stats) {
     const info = renderer.info.render;
@@ -527,6 +588,7 @@ function render(now) {
 
 // ---------- picking, dragging, menus ----------
 const raycaster = new THREE.Raycaster();
+raycaster.layers.enable(1);
 const pointer = new THREE.Vector2();
 const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const hit = new THREE.Vector3();
@@ -544,7 +606,9 @@ function pick(event) {
   const [first] = raycaster.intersectObjects(targets, true);
   if (!first) return null;
   if (first.object.isInstancedMesh) return pieces.get(first.object.userData.ids[first.instanceId]) ?? null;
-  return pieces.get(first.object.parent.parent.userData.id) ?? null;
+  let o = first.object;
+  while (o && !o.userData.id) o = o.parent;
+  return pieces.get(o?.userData.id) ?? null;
 }
 
 // Capture phase on the parent, so this runs before the camera controls.
@@ -686,7 +750,6 @@ function update(piece, change) {
 }
 
 function showMenu(piece, event) {
-  const menu = $("menu");
   const entries = [];
   const allowed = canMove(piece.item, me);
   if (piece.type === "standee") {
@@ -697,6 +760,17 @@ function showMenu(piece, event) {
           else d.metadata[KEY.pose] = pose;
         })]);
       }
+    }
+    if (allowed && piece.mini) {
+      const turn = (by) => () => update(piece, (d) => { d.rotation = (d.rotation + by + 360) % 360; });
+      entries.push(["Turn left", turn(-45)], ["Turn right", turn(45)]);
+    }
+    if (allowed && piece.item.layer === "CHARACTER") {
+      const current = miniFor(piece.item);
+      entries.push(["Choose mini…", () => openMenu([...Object.entries(MINIS), ["none", "Flat art"]].map(([id, label]) => [
+        `${(current ?? "none") === id ? "● " : ""}${label}`,
+        () => update(piece, (d) => { d.metadata[KEY.mini] = id; }),
+      ]), event)]);
     }
     if (me.role === "GM" && piece.item.layer === "CHARACTER") {
       const enemy = !!piece.item.metadata[KEY.enemy];
@@ -723,7 +797,10 @@ function showMenu(piece, event) {
     if (me.role === "GM") entries.push([piece.item.locked ? "Unlock" : "Lock in place", () => update(piece, (d) => { d.locked = !d.locked; })]);
     if (me.role === "GM") entries.push(["Remove", () => OBR.scene.items.deleteItems([piece.id])]);
   }
-  if (!entries.length) return;
+  if (entries.length) openMenu(entries, event);
+}
+function openMenu(entries, event) {
+  const menu = $("menu");
   menu.replaceChildren(...entries.map(([label, run]) => {
     const button = document.createElement("button");
     button.textContent = label;

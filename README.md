@@ -24,6 +24,10 @@ Owlbear's fog of war is not shown in the 3D view.
     npm install
     npm run build
 
+## Minis
+
+A token named Altair, Amelie, Talu or Wolfwood uses that mini automatically. Right-click (double tap) a token for **Choose mini…**, poses and turning.
+
 ## Credits
 
 Prop models are from the KayKit packs by Kay Lousberg (Dungeon Remastered, Furniture Bits, Halloween Bits, Restaurant Bits), released as CC0.
