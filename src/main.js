@@ -1,7 +1,7 @@
-import OBR, { buildShape } from "@owlbear-rodeo/sdk";
+import OBR, { buildShape, buildImage } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, minisFor, isFoe, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { LINK_KEY, mySheets, readHealth } from "./link.js";
@@ -700,6 +700,35 @@ function updateBars() {
   }
 }
 
+// ---------- new tokens ----------
+const portrait = (id) => new URL(`./tokens/${id}.png`, import.meta.url).href;
+
+async function addToken(id) {
+  if (!mapRect) return toast("Send a map to 3D first.");
+  let [x, z] = snap(controls.target.x, controls.target.z, 1, 1);
+  const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < (p.size + 1) * 0.45);
+  const offsets = [];
+  for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) offsets.push([i, j]);
+  offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  const free = offsets.find(([i, j]) => onMap({ x: (x + i) * dpi, y: (z + j) * dpi }, 0) && !taken(x + i, z + j));
+  if (free) { x += free[0]; z += free[1]; }
+  const item = buildImage(
+    { width: 384, height: 384, url: portrait(id), mime: "image/png" },
+    { dpi: 384, offset: { x: 192, y: 192 } }, // one grid square
+  )
+    .position({ x: x * dpi, y: z * dpi }).layer("CHARACTER").name(MINIS[id])
+    .metadata(isFoe(id) ? { [KEY.mini]: id, [KEY.enemy]: true } : { [KEY.mini]: id })
+    .build();
+  await OBR.scene.items.addItems([item]).catch(() => toast("Owlbear didn't allow that. Your GM can let players add characters."));
+}
+
+$("token").onclick = (event) => {
+  if (!$("menu").hidden) return hideMenu();
+  $("picker").hidden = true;
+  select(null);
+  openMenu(minisFor(me.role).map((id) => [MINIS[id], () => addToken(id), portrait(id)]), event);
+};
+
 // ---------- scene sync ----------
 let syncing = false;
 let syncAgain = false;
@@ -1187,7 +1216,9 @@ function showMenu(piece, event) {
     }
     if (allowed && piece.item.layer === "CHARACTER") {
       const current = miniFor(piece.item);
-      entries.push(["Choose mini…", () => openMenu([...Object.entries(MINIS), ["none", "Flat art"]].map(([id, label]) => [
+      const choices = minisFor(me.role);
+      // A player can't restyle a token that's wearing one of the GM's models.
+      if (me.role === "GM" || !current || choices.includes(current)) entries.push(["Choose mini…", () => openMenu([...choices.map((id) => [id, MINIS[id]]), ["none", "Flat art"]].map(([id, label]) => [
         `${(current ?? "none") === id ? "● " : ""}${label}`,
         () => update(piece, (d) => { d.metadata[KEY.mini] = id; }),
       ]), event)]);
@@ -1216,9 +1247,15 @@ function showMenu(piece, event) {
 }
 function openMenu(entries, event) {
   const menu = $("menu");
-  menu.replaceChildren(...entries.map(([label, run]) => {
+  menu.replaceChildren(...entries.map(([label, run, icon]) => {
     const button = document.createElement("button");
     button.textContent = label;
+    if (icon) {
+      const img = document.createElement("img");
+      img.src = icon;
+      img.alt = "";
+      button.prepend(img);
+    }
     button.onclick = () => { hideMenu(); run(); };
     return button;
   }));

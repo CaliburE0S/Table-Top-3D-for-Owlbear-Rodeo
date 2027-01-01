@@ -28,6 +28,10 @@ const NPCS = {
 };
 // These have one model: no crouch, and prone tips it onto its side.
 export const ONE_POSE = new Set(Object.keys(NPCS));
+// Players pick from the party only; the GM gets everyone.
+export const minisFor = (role) => Object.keys(MINIS).filter((id) => role === "GM" || id in PARTY);
+// NPCs that fight against the party. A new token of one is marked as an enemy.
+export const isFoe = (id) => id in NPCS && !id.startsWith("mercenary");
 export const MINIS = { ...PARTY, ...Object.fromEntries(Object.entries(NPCS).map(([id, [label]]) => [id, label])) };
 
 // Characters who stand taller or shorter than the rest.

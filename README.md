@@ -34,6 +34,10 @@ Tap **Link token**, then tap your token. It links to your own sheet from the DC2
 
 Linked tokens show a health bar with current, max and temporary HP, visible to everyone. It appears once the sheet has saved with version 0.32.0 or later (change anything on it, such as HP).
 
+## Add a token
+
+Tap **+ Add token** and pick a model. The token appears near the middle of your view with a picture for the 2D map. Players are offered the four party models; the GM is offered all of them, and new goblin, bugbear, cultist and Lareth tokens are marked as enemies.
+
 ## NPC minis
 
 Name a token Lareth, Goblin, Goblin archer, Goblin brawler, Bugbear, Cultist, Cultist spellcaster, Mercenary or Mercenary 2, or pick one under **Choose mini…**. NPCs don't crouch; prone tips them onto their side.
