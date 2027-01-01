@@ -10,7 +10,7 @@ In Owlbear Rodeo, add an extension with this link:
 
 ## Use
 
-- **GM:** right-click a map and pick **Send to 3D**. Add props with **+ Add prop**: search or pick a category. Right-click a prop to turn, lock or remove it.
+- **GM:** right-click a map and pick **Send to 3D**. Add props with **+ Add prop**: search or pick a category. Right-click a prop to turn, resize, lock or remove it.
 - **Everyone:** open the window from the top-left bar and detach it.
 - **Move:** drag a piece. **Camera:** drag empty space to tilt and rotate, right-drag or two fingers to pan, scroll or pinch to zoom.
 - **Poses:** right-click or double-tap a token.

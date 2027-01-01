@@ -310,7 +310,7 @@ async function syncPieces() {
       const def = PROPS[prop];
       const sx = (item.width * item.scale.x) / dpi / def.w || 1;
       const sz = (item.height * item.scale.y) / dpi / def.h || 1;
-      piece.body.scale.set(sx, 1, sz);
+      piece.body.scale.set(sx, Math.max(sx, sz), sz);
       piece.size = Math.max(0.3, Math.min(def.w * sx, def.h * sz));
       piece.flat = !!def.flat;
     }
@@ -713,6 +713,13 @@ function showMenu(piece, event) {
       d.position = { x: cx - y, y: cy + x };
       d.rotation = (d.rotation + 90) % 360;
     })]);
+    const grow = (factor) => update(piece, (d) => {
+      // Resize around the middle of the piece.
+      const cx = piece.itemX * dpi, cy = piece.itemZ * dpi;
+      d.position = { x: cx + (d.position.x - cx) * factor, y: cy + (d.position.y - cy) * factor };
+      d.scale = { x: d.scale.x * factor, y: d.scale.y * factor };
+    });
+    if (allowed) entries.push(["Bigger", () => grow(1.25)], ["Smaller", () => grow(0.8)]);
     if (me.role === "GM") entries.push([piece.item.locked ? "Unlock" : "Lock in place", () => update(piece, (d) => { d.locked = !d.locked; })]);
     if (me.role === "GM") entries.push(["Remove", () => OBR.scene.items.deleteItems([piece.id])]);
   }
@@ -737,7 +744,7 @@ async function addProp(type) {
   const def = PROPS[type];
   let [x, z] = snap(controls.target.x, controls.target.z, def.w, def.h, def.fine);
   // Take the nearest free spot on the map. Floors go where you are looking.
-  const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < Math.max(0.4, (p.size + Math.min(def.w, def.h)) * 0.45));
+  const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < Math.max(0.4, (p.size + Math.max(def.w, def.h)) * 0.5));
   const offsets = [];
   for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) offsets.push([i, j]);
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
