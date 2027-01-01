@@ -110,16 +110,29 @@ function loadTexture(url, maxSize) {
 // ---------- map and grid ----------
 let gridLines = null;
 let showGrid = store.get("grid", true);
-function buildGrid() {
-  if (gridLines) { scene.remove(gridLines); gridLines.geometry.dispose(); gridLines = null; }
-  if (!mapRect || !showGrid || gridType !== "SQUARE") return;
+// Grid lines are flat strips with real width: a dark edge with a light middle,
+// so they read on both dark and bright maps.
+function gridStrips(width, y, color, opacity) {
   const { x, z, w, h } = mapRect;
   const x0 = x - w / 2, x1 = x + w / 2, z0 = z - h / 2, z1 = z + h / 2;
   const points = [];
-  for (let i = Math.ceil(x0); i <= x1; i++) points.push(i, 0.01, z0, i, 0.01, z1);
-  for (let j = Math.ceil(z0); j <= z1; j++) points.push(x0, 0.01, j, x1, 0.01, j);
+  const strip = (ax, az, bx, bz) => points.push(ax, y, az, ax, y, bz, bx, y, bz, ax, y, az, bx, y, bz, bx, y, az);
+  const r = width / 2;
+  for (let i = Math.ceil(x0 - 0.001); i <= x1 + 0.001; i++) strip(i - r, z0, i + r, z1);
+  for (let j = Math.ceil(z0 - 0.001); j <= z1 + 0.001; j++) strip(x0, j - r, x1, j + r);
   const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-  gridLines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: "#000000", transparent: true, opacity: 0.3 }));
+  const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+  return new THREE.Mesh(geometry, material);
+}
+function buildGrid() {
+  if (gridLines) {
+    scene.remove(gridLines);
+    for (const m of gridLines.children) { m.geometry.dispose(); m.material.dispose(); }
+    gridLines = null;
+  }
+  if (!mapRect || !showGrid || gridType !== "SQUARE") return;
+  gridLines = new THREE.Group();
+  gridLines.add(gridStrips(0.05, 0.008, "#000000", 0.6), gridStrips(0.018, 0.012, "#ffffff", 0.65));
   scene.add(gridLines);
 }
 
@@ -894,7 +907,12 @@ function label() {
 }
 sound.muted = store.get("muted", false);
 $("size").value = store.get("size", "600x500");
-$("grid").onclick = () => { showGrid = !showGrid; store.set("grid", showGrid); buildGrid(); label(); requestRender(); };
+$("grid").onclick = () => {
+  showGrid = !showGrid;
+  store.set("grid", showGrid);
+  buildGrid(); label(); requestRender();
+  if (showGrid && gridType !== "SQUARE") toast("The 3D view only draws square grids. This scene uses another grid type.");
+};
 $("mute").onclick = () => { sound.muted = !sound.muted; store.set("muted", sound.muted); label(); unlock(); };
 $("quality").onclick = () => { low = !low; store.set("low", low); label(); resize(); };
 $("reset").onclick = () => resetView(true);
