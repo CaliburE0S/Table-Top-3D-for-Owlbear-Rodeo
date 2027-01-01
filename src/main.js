@@ -417,7 +417,7 @@ function animate(dt, now) {
     const px = p.x, pz = p.z;
     p.x += (p.tx - p.x) * ease;
     p.z += (p.tz - p.z) * ease;
-    const liftTo = p.heldBy ? 0.5 : p.landing && Math.hypot(p.tx - p.x, p.tz - p.z) > 0.3 ? 0.35 : 0;
+    const liftTo = p.heldBy ? 0.9 : p.landing && Math.hypot(p.tx - p.x, p.tz - p.z) > 0.3 ? 0.65 : 0;
     p.lift += (liftTo - p.lift) * ease;
     // A damped spring: lean with the movement, then swing back.
     const clamp = (v) => Math.max(-0.35, Math.min(0.35, v));
@@ -443,7 +443,9 @@ function animate(dt, now) {
       || p.lift > 0.002 || Math.abs(p.tiltX) + Math.abs(p.tiltZ) + Math.abs(p.tvx) + Math.abs(p.tvz) > 0.004;
     if (!busy) { p.x = p.tx; p.z = p.tz; p.lift = p.tiltX = p.tiltZ = p.tvx = p.tvz = 0; }
     else active = true;
-    p.holder.position.set(p.x, p.lift, p.z);
+    // Raise by however far the edge of the base would dip when tipped.
+    const clearance = p.size * 0.5 * (Math.sin(Math.abs(p.tiltX)) + Math.sin(Math.abs(p.tiltZ + shake)));
+    p.holder.position.set(p.x, p.lift + clearance, p.z);
     p.holder.rotation.set(p.tiltX, 0, p.tiltZ + shake);
     p.holder.scale.set(1, squash, 1);
   }
@@ -469,7 +471,7 @@ function placeInstances() {
     }
     dummy.position.set(p.x, 0.02, p.z);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(p.size * (1 - p.lift * 0.4));
+    dummy.scale.setScalar(p.size * Math.max(0.5, 1 - p.lift * 0.35));
     dummy.updateMatrix();
     shadows.setMatrixAt(s++, dummy.matrix);
   }
