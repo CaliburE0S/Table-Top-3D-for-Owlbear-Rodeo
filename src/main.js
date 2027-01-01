@@ -2,7 +2,7 @@ import OBR, { buildShape } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { KEY, CHANNEL, PIECE_LAYERS, canMove, snap, insideZone } from "./shared.js";
-import { PROPS, blobTexture } from "./models.js";
+import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { sound, play, unlock } from "./sounds.js";
 
 const $ = (id) => document.getElementById(id);
@@ -173,16 +173,34 @@ controls.addEventListener("end", () => {
 });
 
 // ---------- pieces ----------
-const vertexMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const MAX_PROPS = 400;
 const propMeshes = {};
-for (const [type, def] of Object.entries(PROPS)) {
-  const mesh = new THREE.InstancedMesh(def.build(), vertexMaterial, MAX_PROPS);
-  mesh.count = 0;
-  mesh.frustumCulled = false;
-  mesh.userData.ids = [];
-  propMeshes[type] = mesh;
-  scene.add(mesh);
+const wanted = new Map(); // how many of each prop type are on the map
+const loading = new Set();
+
+// One instanced mesh per prop type in use, made on demand and grown as needed.
+async function ensureMesh(type) {
+  const need = wanted.get(type) ?? 0;
+  const old = propMeshes[type];
+  if (loading.has(type) || (old && old.instanceMatrix.count >= need) || !need) return;
+  loading.add(type);
+  try {
+    const geometry = old ? old.geometry : await loadGeometry(PROPS[type]);
+    let room = 8;
+    while (room < (wanted.get(type) ?? 0)) room *= 2;
+    const mesh = new THREE.InstancedMesh(geometry, materialFor(PROPS[type].pack, requestRender), Math.min(room, MAX_PROPS));
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.userData.ids = [];
+    if (old) { scene.remove(old); old.dispose(); }
+    propMeshes[type] = mesh;
+    scene.add(mesh);
+    requestRender();
+  } catch {
+    toast("A prop model didn't load. Close and reopen the window.");
+  } finally {
+    loading.delete(type);
+  }
 }
 const shadows = new THREE.InstancedMesh(
   new THREE.PlaneGeometry(1.1, 1.1).rotateX(-Math.PI / 2),
@@ -290,8 +308,11 @@ async function syncPieces() {
     else {
       piece.body.rotation.y = yawOf(item);
       const def = PROPS[prop];
-      piece.size = 1;
-      piece.body.scale.set((item.width * item.scale.x) / dpi / def.w || 1, 1, prop === "wall" ? 1 : (item.height * item.scale.y) / dpi / def.h || 1);
+      const sx = (item.width * item.scale.x) / dpi / def.w || 1;
+      const sz = (item.height * item.scale.y) / dpi / def.h || 1;
+      piece.body.scale.set(sx, 1, sz);
+      piece.size = Math.max(0.3, Math.min(def.w * sx, def.h * sz));
+      piece.flat = !!def.flat;
     }
     // React only when the saved position changes, not on every scene update.
     const moved = piece.itemX === null || Math.hypot(x - piece.itemX, z - piece.itemZ) > 0.01;
@@ -305,6 +326,9 @@ async function syncPieces() {
     }
   }
   for (const piece of [...pieces.values()]) if (!seen.has(piece.id)) removePiece(piece);
+  wanted.clear();
+  for (const p of pieces.values()) if (p.type !== "standee") wanted.set(p.type, (wanted.get(p.type) ?? 0) + 1);
+  for (const type of wanted.keys()) ensureMesh(type);
 }
 
 // ---------- smoke and darkness ----------
@@ -458,20 +482,20 @@ function placeInstances() {
   for (const p of pieces.values()) {
     const mesh = propMeshes[p.type];
     if (mesh) {
-      if (mesh.count < MAX_PROPS) {
+      if (mesh.count < mesh.instanceMatrix.count) {
         p.holder.updateMatrixWorld(true);
         mesh.userData.ids[mesh.count] = p.id;
         mesh.setMatrixAt(mesh.count++, p.body.matrixWorld);
       }
-    } else {
+    } else if (p.type === "standee") {
       // Turn standees to face the camera.
       p.holder.getWorldPosition(dummy.position);
       p.body.rotation.y = Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
       keepHeroVisible(p);
     }
-    dummy.position.set(p.x, 0.02, p.z);
+    dummy.position.set(p.x, 0.03, p.z);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(p.size * Math.max(0.5, 1 - p.lift * 0.35));
+    dummy.scale.setScalar(p.flat && p.lift < 0.01 ? 0 : p.size * Math.max(0.5, 1 - p.lift * 0.35));
     dummy.updateMatrix();
     shadows.setMatrixAt(s++, dummy.matrix);
   }
@@ -531,7 +555,7 @@ view.addEventListener("pointerdown", (event) => {
   if (!event.isPrimary) { if (drag && !drag.moving) drag = null; return; }
   const piece = pick(event);
   if (!piece) return;
-  controls.enabled = false;
+  controls.enabled = !!piece.item.locked;
   raycaster.ray.intersectPlane(ground, hit);
   drag = {
     piece, button: event.button, startX: event.clientX, startY: event.clientY, moving: false,
@@ -544,6 +568,7 @@ window.addEventListener("pointermove", (event) => {
   const { piece } = drag;
   if (!drag.moving) {
     if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 7) return;
+    if (piece.item.locked) { drag = null; return; }
     if (piece.heldBy || !canMove(piece.item, me)) { toast("You can't move that piece."); drag = null; controls.enabled = true; return; }
     drag.moving = true;
     piece.heldBy = "me";
@@ -580,10 +605,21 @@ function send(piece, phase, x = piece.tx, z = piece.tz) {
   OBR.broadcast.sendMessage(CHANNEL, { id: piece.id, phase, x, z }).catch(() => {});
 }
 
+function footprint(item, def) {
+  const w = (item.width * item.scale.x) / dpi || def.w;
+  const h = (item.height * item.scale.y) / dpi || def.h;
+  return Math.round((item.rotation || 0) / 90) % 2 ? [h, w] : [w, h];
+}
+function snapPiece(piece, x, z) {
+  const def = PROPS[piece.type];
+  if (!def) return snap(x, z, piece.size);
+  return snap(x, z, ...footprint(piece.item, def), def.fine);
+}
+
 async function measure() {
   const d = drag;
   if (!d) return;
-  const [x, z] = gridType === "SQUARE" ? snap(d.piece.tx, d.piece.tz, d.piece.size, d.piece.type) : [d.piece.tx, d.piece.tz];
+  const [x, z] = gridType === "SQUARE" ? snapPiece(d.piece, d.piece.tx, d.piece.tz) : [d.piece.tx, d.piece.tz];
   const spaces = await OBR.scene.grid.getDistance({ x: d.fromX * dpi, y: d.fromZ * dpi }, { x: x * dpi, y: z * dpi });
   if (drag !== d) return;
   d.spaces = Math.round(spaces * 10) / 10;
@@ -610,7 +646,7 @@ async function endDrag(cancelled) {
   const { piece } = d;
   let [x, z] = [piece.tx, piece.tz];
   if (cancelled) [x, z] = [piece.itemX, piece.itemZ];
-  else if (gridType === "SQUARE") [x, z] = snap(x, z, piece.size, piece.type);
+  else if (gridType === "SQUARE") [x, z] = snapPiece(piece, x, z);
   piece.tx = x;
   piece.tz = z;
   piece.heldBy = null;
@@ -677,6 +713,7 @@ function showMenu(piece, event) {
       d.position = { x: cx - y, y: cy + x };
       d.rotation = (d.rotation + 90) % 360;
     })]);
+    if (me.role === "GM") entries.push([piece.item.locked ? "Unlock" : "Lock in place", () => update(piece, (d) => { d.locked = !d.locked; })]);
     if (me.role === "GM") entries.push(["Remove", () => OBR.scene.items.deleteItems([piece.id])]);
   }
   if (!entries.length) return;
@@ -694,29 +731,62 @@ function showMenu(piece, event) {
 function hideMenu() { $("menu").hidden = true; }
 
 // ---------- add props (GM) ----------
+const FILL = { "Walls and doors": "#8e8a82", Graveyard: "#8e8a82", "Floors and stairs": "#9a8f80", Outdoors: "#6b7f4a" };
 async function addProp(type) {
   if (!mapRect) return toast("Send a map to 3D first.");
   const def = PROPS[type];
-  let [x, z] = snap(controls.target.x, controls.target.z, 1);
-  // Take the nearest free square on the map.
-  const taken = (ax, az) => [...pieces.values()].some((p) => Math.hypot(p.tx - ax, p.tz - az) < Math.max(0.4, p.size * 0.7));
+  let [x, z] = snap(controls.target.x, controls.target.z, def.w, def.h, def.fine);
+  // Take the nearest free spot on the map. Floors go where you are looking.
+  const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < Math.max(0.4, (p.size + Math.min(def.w, def.h)) * 0.45));
   const offsets = [];
   for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) offsets.push([i, j]);
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
-  const free = offsets.find(([i, j]) => onMap({ x: (x + i) * dpi, y: (z + j) * dpi }, 0) && !taken(x + i, z + j));
+  const free = !def.flat && offsets.find(([i, j]) => onMap({ x: (x + i) * dpi, y: (z + j) * dpi }, 0) && !taken(x + i, z + j));
   if (free) { x += free[0]; z += free[1]; }
-  if (type === "wall") z += 0.5;
   const w = def.w * dpi, h = def.h * dpi;
-  const corner = def.shape === "RECTANGLE";
   const shape = buildShape()
-    .shapeType(def.shape).width(w).height(h)
-    .position({ x: x * dpi - (corner ? w / 2 : 0), y: z * dpi - (corner ? h / 2 : 0) })
+    .shapeType(def.round ? "CIRCLE" : "RECTANGLE").width(w).height(h)
+    .position({ x: x * dpi - (def.round ? 0 : w / 2), y: z * dpi - (def.round ? 0 : h / 2) })
     .layer("PROP").name(def.label).metadata({ [KEY.prop]: type })
-    .fillColor(type === "pillar" || type === "wall" ? "#8e8a82" : "#8a5a2e").fillOpacity(1)
+    .fillColor(FILL[def.cat] ?? "#8a5a2e").fillOpacity(def.flat ? 0.5 : 1)
     .strokeColor("#2b2b2b").strokeWidth(3)
     .build();
   await OBR.scene.items.addItems([shape]).catch(() => toast("Couldn't add that prop."));
 }
+
+// The picker: search and categories over small pictures.
+let category = "All";
+function fillPicker() {
+  const text = $("search").value.trim().toLowerCase();
+  const matches = catalog.filter((d) => (category === "All" || d.cat === category)
+    && (!text || `${d.label} ${d.cat}`.toLowerCase().includes(text)));
+  $("props").replaceChildren(...matches.map((def) => {
+    const button = document.createElement("button");
+    button.dataset.id = def.id;
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.alt = "";
+    img.src = thumbUrl(def);
+    const name = document.createElement("span");
+    name.textContent = def.label;
+    button.append(img, name);
+    button.onclick = () => { $("picker").hidden = true; addProp(def.id); };
+    return button;
+  }));
+  for (const chip of $("categories").children) chip.classList.toggle("on", chip.textContent === category);
+}
+function buildPicker() {
+  $("categories").replaceChildren(...["All", ...new Set(catalog.map((d) => d.cat))].map((name) => {
+    const chip = document.createElement("button");
+    chip.textContent = name;
+    chip.onclick = () => { category = name; fillPicker(); $("props").scrollTop = 0; };
+    return chip;
+  }));
+  fillPicker();
+}
+$("add").onclick = () => { hideMenu(); $("picker").hidden = !$("picker").hidden; };
+$("closePicker").onclick = () => { $("picker").hidden = true; };
+$("search").oninput = () => fillPicker();
 
 // ---------- toolbar ----------
 let toastTimer = 0;
@@ -745,8 +815,6 @@ $("quality").onclick = () => { low = !low; store.set("low", low); label(); resiz
 $("reset").onclick = () => resetView(true);
 $("statsButton").onclick = () => { stats = !stats; $("stats").hidden = !stats; requestRender(); };
 $("size").onchange = (e) => { store.set("size", e.target.value); setSize(e.target.value); };
-$("add").onchange = (e) => { if (e.target.value) addProp(e.target.value); e.target.value = ""; };
-for (const [type, def] of Object.entries(PROPS)) $("add").add(new Option(def.label, type));
 label();
 
 // ---------- connect to Owlbear ----------
@@ -771,10 +839,11 @@ async function openScene(ready) {
 }
 
 OBR.onReady(async () => {
+  await loadCatalog().then(buildPicker).catch(() => toast("The prop library didn't load."));
   [me.role, me.permissions, me.playerId, me.connectionId] = await Promise.all([
     OBR.player.getRole(), OBR.room.getPermissions(), OBR.player.getId(), OBR.player.getConnectionId(),
   ]);
-  const showRole = () => { $("add").hidden = me.role !== "GM"; };
+  const showRole = () => { $("add").hidden = me.role !== "GM"; if (me.role !== "GM") $("picker").hidden = true; };
   showRole();
   OBR.player.onChange((player) => {
     if (player.role !== me.role) { me.role = player.role; showRole(); zoneKey = ""; sync(); }

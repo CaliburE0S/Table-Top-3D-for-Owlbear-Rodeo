@@ -2,7 +2,7 @@
 export const NS = "com.tabletop3d";
 export const KEY = {
   map: `${NS}/map`,      // scene: id of the map shown in 3D
-  prop: `${NS}/prop`,    // item: "pillar" | "barrel" | "box" | "wall"
+  prop: `${NS}/prop`,    // item: id from props/catalog.json
   pose: `${NS}/pose`,    // item: "crouch" | "prone" (absent = ready to fight)
   zone: `${NS}/zone`,    // item: "smoke" | "darkness"
   enemy: `${NS}/enemy`,  // item: true
@@ -47,9 +47,10 @@ export function autoHideStep(item, covered) {
   return null;
 }
 
-// Snap a center point, measured in grid squares.
-export function snap(x, z, size, propType) {
-  if (propType === "wall") return [Math.round(x * 2) / 2, Math.round(z * 2) / 2];
-  const one = (v) => (Math.round(size) % 2 === 0 && size >= 1.5 ? Math.round(v) : Math.floor(v) + 0.5);
-  return [one(x), one(z)];
+// Snap a center point, measured in grid squares. w and h are the footprint;
+// "fine" pieces (walls and small things) snap to half squares.
+export function snap(x, z, w, h = w, fine = false) {
+  if (fine) return [Math.round(x * 2) / 2, Math.round(z * 2) / 2];
+  const one = (v, size) => (size >= 1.5 && Math.round(size) % 2 === 0 ? Math.round(v) : Math.floor(v) + 0.5);
+  return [one(x, w), one(z, h)];
 }
