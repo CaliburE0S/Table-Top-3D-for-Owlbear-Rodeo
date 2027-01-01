@@ -12,6 +12,7 @@
   nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: #2a2f42; }
   button, select { font: inherit; color: inherit; background: #1e2230; border: 1px solid #5a5f7a;
     border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+  #link.on { border-color: #ffd45a; background: #3d3560; }
   #view { position: relative; flex: 1; min-height: 0; }
   #view canvas { display: block; position: absolute; inset: 0; }
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 24px;
@@ -40,6 +41,7 @@
 <nav>
   <button id="add" hidden>+ Add prop</button>
   <button id="spells">Spells</button>
+  <button id="link">Link token</button>
   <button id="reset">Reset view</button>
   <button id="grid">Grid</button>
   <button id="mute">Sound</button>

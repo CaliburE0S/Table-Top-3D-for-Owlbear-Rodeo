@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
+import { LINK_KEY, mySheets } from "./link.js";
 import { loadMini } from "./minis.js";
 import { sound, play, unlock } from "./sounds.js";
 
@@ -622,6 +623,41 @@ $("spells").onclick = (event) => {
   });
 };
 
+// ---------- linking a token to your character sheet ----------
+let linking = null; // the chosen sheet, while waiting for a tap on a token
+
+function setLinking(sheet) {
+  linking = sheet;
+  $("link").classList.toggle("on", !!sheet);
+  $("link").textContent = sheet ? "Cancel link" : "Link token";
+}
+
+function linkTo(piece, sheet) {
+  setLinking(null);
+  if (!canMove(piece.item, me)) return toast("Owlbear doesn't let you change that token. Ask your GM.");
+  OBR.scene.items.updateItems([piece.id], (drafts) => {
+    for (const d of drafts) d.metadata[LINK_KEY] = { id: sheet.id, kind: "pc" };
+  }).then(() => toast(`Linked to ${sheet.name}.`), () => toast("Owlbear didn't allow that change."));
+}
+
+function startLink(sheet) {
+  // A token that's already selected is linked straight away.
+  const piece = pieces.get(selected);
+  if (piece?.type === "standee") return linkTo(piece, sheet);
+  setLinking(sheet);
+  toast(`Tap the token for ${sheet.name}.`);
+}
+
+$("link").onclick = async (event) => {
+  if (linking) return setLinking(null);
+  hideMenu();
+  $("picker").hidden = true;
+  const sheets = await mySheets(me.playerId);
+  if (!sheets.length) return toast("No sheet of yours found. Open your DC20 character sheet in this room first.");
+  if (sheets.length === 1) return startLink(sheets[0]);
+  openMenu(sheets.map((sheet) => [sheet.name, () => startLink(sheet)]), event);
+};
+
 // ---------- scene sync ----------
 let syncing = false;
 let syncAgain = false;
@@ -937,6 +973,7 @@ view.addEventListener("pointerdown", (event) => {
   hideMenu();
   if (!event.isPrimary) { if (drag && !drag.moving) drag = null; return; }
   const piece = pick(event);
+  if (linking && piece?.type === "standee") return linkTo(piece, linking);
   if (!piece) {
     const sp = spells.pick(raycaster);
     if (sp) return pressSpell(sp, event);
