@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
-import { LINK_KEY, mySheets } from "./link.js";
+import { LINK_KEY, mySheets, readHealth } from "./link.js";
 import { loadMini } from "./minis.js";
 import { sound, play, unlock } from "./sounds.js";
 
@@ -658,6 +658,48 @@ $("link").onclick = async (event) => {
   openMenu(sheets.map((sheet) => [sheet.name, () => startLink(sheet)]), event);
 };
 
+// ---------- health bars for linked tokens ----------
+let health = new Map();
+let healthRead = 0;
+const bars = new Map(); // piece id -> element
+
+async function loadHealth(meta) {
+  const read = ++healthRead;
+  const next = await readHealth(meta);
+  if (read !== healthRead) return; // a newer change is already being read
+  health = next;
+  requestRender();
+}
+
+function updateBars() {
+  const covered = !$("picker").hidden;
+  const seen = new Set();
+  for (const p of pieces.values()) {
+    const h = p.type === "standee" && health.get(p.item.metadata[LINK_KEY]?.id);
+    if (!h || covered) continue;
+    hit.set(p.x, p.size * 1.6, p.z).project(camera);
+    if (hit.z > 1) continue;
+    let bar = bars.get(p.id);
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "health";
+      bar.innerHTML = "<i></i><span></span>";
+      view.append(bar);
+      bars.set(p.id, bar);
+    }
+    seen.add(p.id);
+    const part = Math.max(0, Math.min(1, h.hp / h.max));
+    bar.style.left = `${((hit.x + 1) / 2) * view.clientWidth}px`;
+    bar.style.top = `${((1 - hit.y) / 2) * view.clientHeight}px`;
+    bar.firstChild.style.width = `${part * 100}%`;
+    bar.firstChild.style.background = part > 0.5 ? "#2f9e52" : part > 0.25 ? "#c98a1b" : "#c0392b";
+    bar.lastChild.textContent = `${h.hp}/${h.max}${h.temp > 0 ? ` +${h.temp}` : ""}`;
+  }
+  for (const [id, bar] of bars) {
+    if (!seen.has(id)) { bar.remove(); bars.delete(id); }
+  }
+}
+
 // ---------- scene sync ----------
 let syncing = false;
 let syncAgain = false;
@@ -833,6 +875,7 @@ function render(now) {
   updateLabel();
   updateTurner();
   updateAim();
+  updateBars();
   if (stats) {
     const info = renderer.info.render;
     $("stats").textContent = `${info.calls} draw calls · ${info.triangles} triangles · ${(performance.now() - started).toFixed(1)} ms`;
@@ -1364,6 +1407,8 @@ OBR.onReady(async () => {
   });
   OBR.room.onPermissionsChange((permissions) => { me.permissions = permissions; });
   OBR.broadcast.onMessage(CHANNEL, onDragMessage);
+  OBR.room.onMetadataChange(loadHealth);
+  OBR.room.getMetadata().then(loadHealth).catch(() => {});
   setSize($("size").value);
   OBR.scene.onReadyChange(openScene);
   openScene(await OBR.scene.isReady());

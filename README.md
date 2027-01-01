@@ -32,6 +32,8 @@ Anyone allowed to draw can tap **Spells** and pick a sphere, cube, cone or line.
 
 Tap **Link token**, then tap your token. It links to your own sheet from the DC20 character sheet extension (you're asked which one if you have several).
 
+Linked tokens show a health bar with current, max and temporary HP, visible to everyone. It appears once the sheet has saved with version 0.32.0 or later (change anything on it, such as HP).
+
 ## Smoke and darkness
 
 As GM, right-click (double tap) the board and pick **Add smoke** or **Add darkness**. Right-click inside one to resize or remove it. Enemies inside are hidden from players.
