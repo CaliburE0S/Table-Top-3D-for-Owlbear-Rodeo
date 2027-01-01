@@ -1,5 +1,5 @@
 import OBR from "@owlbear-rodeo/sdk";
-import { KEY, NS, insideZone, autoHideStep } from "./shared.js";
+import { KEY, NS, ZONES, insideZone, autoHideStep } from "./shared.js";
 
 const icon = new URL("icon.svg", location.href).pathname;
 const has = (key) => ({ key: ["metadata", key], value: undefined, operator: "!=" });
@@ -12,10 +12,7 @@ function createMenus() {
     icons: [{ icon, label: "Send to 3D", filter: { roles: ["GM"], max: 1, every: [layer("MAP"), { key: "type", value: "IMAGE" }] } }],
     onClick: (context) => OBR.scene.setMetadata({ [KEY.map]: context.items[0].id }),
   });
-  for (const [kind, label, color, opacity] of [
-    ["smoke", "Smoke", "#9a9a9a", 0.55],
-    ["darkness", "Darkness", "#000000", 0.8],
-  ]) {
+  for (const [kind, { label, color, opacity }] of Object.entries(ZONES)) {
     OBR.contextMenu.create({
       id: `${NS}/${kind}`,
       icons: [{ icon, label, filter: { roles: ["GM"], every: [layer("DRAWING")] } }],

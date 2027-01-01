@@ -24,6 +24,10 @@ Owlbear's fog of war is not shown in the 3D view.
     npm install
     npm run build
 
+## Smoke and darkness
+
+As GM, right-click (double tap) the board and pick **Add smoke** or **Add darkness**. Right-click inside one to resize or remove it. Enemies inside are hidden from players.
+
 ## Minis
 
 A token named Altair, Amelie, Talu or Wolfwood uses that mini automatically. Right-click (double tap) a token for **Choose mini…** and poses.

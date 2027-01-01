@@ -22,6 +22,11 @@ export function miniFor(item) {
   return Object.keys(MINIS).find((id) => new RegExp(`\\b${id}\\b`).test(name.replace(/_/g, " "))) ?? null;
 }
 
+export const ZONES = {
+  smoke: { label: "Smoke", color: "#9a9a9a", opacity: 0.55 },
+  darkness: { label: "Darkness", color: "#000000", opacity: 0.8 },
+};
+
 export const CHANNEL = `${NS}/drag`;
 export const PIECE_LAYERS = ["CHARACTER", "MOUNT", "PROP"];
 

@@ -1,7 +1,7 @@
 import OBR, { buildShape } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, miniFor, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, ZONES, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { loadMini } from "./minis.js";
 import { sound, play, unlock } from "./sounds.js";
@@ -771,9 +771,9 @@ view.addEventListener("pointerdown", (event) => {
   const piece = pick(event);
   if (!piece) {
     // A tap on empty ground puts the arrow away; a camera drag leaves it.
-    const { clientX, clientY } = event;
+    const { clientX, clientY, button } = event;
     window.addEventListener("pointerup", (up) => {
-      if (Math.hypot(up.clientX - clientX, up.clientY - clientY) < 7) select(null);
+      if (Math.hypot(up.clientX - clientX, up.clientY - clientY) < 7) tapGround(up, button);
     }, { once: true });
     return;
   }
@@ -953,6 +953,7 @@ function showMenu(piece, event) {
     if (me.role === "GM") entries.push([piece.item.locked ? "Unlock" : "Lock in place", () => update(piece, (d) => { d.locked = !d.locked; })]);
     if (me.role === "GM") entries.push(["Remove", () => OBR.scene.items.deleteItems([piece.id])]);
   }
+  entries.push(...zoneEntries(piece.x, piece.z, !!piece.flat));
   if (entries.length) openMenu(entries, event);
 }
 function openMenu(entries, event) {
@@ -969,6 +970,58 @@ function openMenu(entries, event) {
   menu.style.top = `${Math.max(4, Math.min(event.clientY - r.top, r.height - menu.offsetHeight - 4))}px`;
 }
 function hideMenu() { $("menu").hidden = true; }
+
+// ---------- smoke and darkness from the 3D view (GM) ----------
+async function addZone(kind, x, z) {
+  const { label, color, opacity } = ZONES[kind];
+  const shape = buildShape()
+    .shapeType("CIRCLE").width(4 * dpi).height(4 * dpi)
+    .position({ x: Math.round(x * 2) / 2 * dpi, y: Math.round(z * 2) / 2 * dpi })
+    .layer("DRAWING").name(label).metadata({ [KEY.zone]: kind })
+    .fillColor(color).fillOpacity(opacity).strokeColor(color).strokeWidth(3)
+    .build();
+  await OBR.scene.items.addItems([shape]).catch(() => toast(`Couldn't add ${label.toLowerCase()}.`));
+}
+
+function resizeZone({ zone, bounds }, factor) {
+  const { x: cx, y: cy } = bounds.center;
+  OBR.scene.items.updateItems([zone.id], (drafts) => {
+    for (const d of drafts) {
+      d.position = { x: cx + (d.position.x - cx) * factor, y: cy + (d.position.y - cy) * factor };
+      d.scale = { x: d.scale.x * factor, y: d.scale.y * factor };
+    }
+  }).catch(() => toast("Owlbear didn't allow that change."));
+}
+
+// Menu entries for the smoke or darkness at a spot, measured in grid squares.
+function zoneEntries(x, z, canAdd) {
+  if (me.role !== "GM") return [];
+  const entries = [];
+  const here = zoneAreas.filter((a) => insideZone({ x: x * dpi, y: z * dpi }, a.zone, a.bounds)).at(-1);
+  if (here) {
+    const name = ZONES[here.zone.metadata[KEY.zone]]?.label.toLowerCase() ?? "effect";
+    entries.push([`Remove ${name}`, () => OBR.scene.items.deleteItems([here.zone.id])],
+      [`Bigger ${name}`, () => resizeZone(here, 1.5)], [`Smaller ${name}`, () => resizeZone(here, 1 / 1.5)]);
+  }
+  if (canAdd) for (const [kind, { label }] of Object.entries(ZONES)) entries.push([`Add ${label.toLowerCase()}`, () => addZone(kind, x, z)]);
+  return entries;
+}
+
+// Right-click or double tap on the board itself.
+let groundTap = { time: 0, x: 0, y: 0 };
+function tapGround(event, button) {
+  select(null);
+  if (!mapRect) return;
+  const now = performance.now();
+  const double = now - groundTap.time < 400 && Math.hypot(event.clientX - groundTap.x, event.clientY - groundTap.y) < 30;
+  groundTap = { time: button === 0 && !double ? now : 0, x: event.clientX, y: event.clientY };
+  if (button !== 2 && !double) return;
+  aim(event);
+  const spot = new THREE.Vector3();
+  if (!raycaster.ray.intersectPlane(ground, spot) || !onMap({ x: spot.x * dpi, y: spot.z * dpi }, 0)) return;
+  const entries = zoneEntries(spot.x, spot.z, true);
+  if (entries.length) openMenu(entries, event);
+}
 
 // ---------- add props (GM) ----------
 const FILL = { "Walls and doors": "#8e8a82", Graveyard: "#8e8a82", "Floors and stairs": "#9a8f80", Outdoors: "#6b7f4a" };
