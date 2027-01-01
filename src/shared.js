@@ -5,6 +5,7 @@ export const KEY = {
   prop: `${NS}/prop`,    // item: id from props/catalog.json
   mini: `${NS}/mini`,    // item: a name in MINIS, or "none"; absent = match by token name
   face: `${NS}/face`,    // item: extra turn of a mini in degrees, so the flat token art stays put
+  spell: `${NS}/spell`,  // item: {shape, size} for a spell template
   pose: `${NS}/pose`,    // item: "crouch" | "prone" (absent = ready to fight)
   zone: `${NS}/zone`,    // item: "smoke" | "darkness"
   enemy: `${NS}/enemy`,  // item: true
@@ -28,6 +29,14 @@ export function miniFor(item) {
 export const ZONES = {
   smoke: { label: "Smoke", color: "#9a9a9a", opacity: 0.55 },
   darkness: { label: "Darkness", color: "#000000", opacity: 0.8 },
+};
+
+// Spell templates: a color for each shape, and its starting size in squares.
+export const SPELLS = {
+  sphere: { label: "Sphere", color: "#ff7a33", size: 2 },
+  cube: { label: "Cube", color: "#a86bff", size: 3 },
+  cone: { label: "Cone", color: "#39b6ff", size: 3 },
+  line: { label: "Line", color: "#46d160", size: 6 },
 };
 
 export const CHANNEL = `${NS}/drag`;

@@ -24,6 +24,10 @@ Owlbear's fog of war is not shown in the 3D view.
     npm install
     npm run build
 
+## Spell templates
+
+Anyone allowed to draw can tap **Spells** and pick a sphere, cube, cone or line. Drag the selected template to move it, drag its handle to aim, and right-click (double tap) it to resize or remove it. Tokens inside get a ring.
+
 ## Smoke and darkness
 
 As GM, right-click (double tap) the board and pick **Add smoke** or **Add darkness**. Right-click inside one to resize or remove it. Enemies inside are hidden from players.

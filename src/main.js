@@ -1,8 +1,9 @@
 import OBR, { buildShape } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ZONES, miniFor, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
+import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { loadMini } from "./minis.js";
 import { sound, play, unlock } from "./sounds.js";
 
@@ -458,6 +459,169 @@ async function syncZones() {
   if (built.length) zoneGroup.add(...built);
 }
 
+// ---------- spell templates ----------
+const spells = spellLayer(scene);
+let chosen = null;   // id of the selected template
+let sliding = null;  // template being dragged or aimed
+
+// Rings under everyone a template catches.
+const caught = new THREE.InstancedMesh(
+  new THREE.RingGeometry(0.56, 0.68, 40).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 128);
+caught.frustumCulled = false;
+caught.count = 0;
+scene.add(caught);
+const ringColor = new THREE.Color();
+
+function markCaught() {
+  let n = 0;
+  for (const p of pieces.values()) {
+    if (p.type !== "standee") continue;
+    const hitBy = spells.all().filter((sp) => covers(sp, p.x, p.z)).at(-1);
+    if (!hitBy || n >= 128) continue;
+    dummy.position.set(p.x, 0.115, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(p.size);
+    dummy.updateMatrix();
+    caught.setMatrixAt(n, dummy.matrix);
+    caught.setColorAt(n++, ringColor.set(SPELLS[hitBy.shape].color));
+  }
+  caught.count = n;
+  caught.instanceMatrix.needsUpdate = true;
+  if (caught.instanceColor) caught.instanceColor.needsUpdate = true;
+}
+
+function choose(id) {
+  chosen = id;
+  if (id) select(null);
+  requestRender();
+}
+
+function updateAim() {
+  const sp = spells.get(chosen);
+  const handle = $("aim");
+  handle.hidden = !sp || sp.shape === "sphere" || !canMove(sp.item, me) || !$("menu").hidden || !$("picker").hidden;
+  if (handle.hidden) return;
+  const a = THREE.MathUtils.degToRad(sp.rotation), r = reachOf(sp) + 0.55;
+  hit.set(sp.x + Math.cos(a) * r, 0.04, sp.z + Math.sin(a) * r).project(camera);
+  // Long lines can reach past the window, so keep the handle on screen.
+  const within = (v, max) => Math.max(24, Math.min(max - 24, v));
+  handle.style.left = `${within(((hit.x + 1) / 2) * view.clientWidth, view.clientWidth)}px`;
+  handle.style.top = `${within(((1 - hit.y) / 2) * view.clientHeight, view.clientHeight)}px`;
+  handle.style.background = SPELLS[sp.shape].color;
+}
+
+async function castSpell(shape) {
+  if (!mapRect) return toast("Send a map to 3D first.");
+  const x = Math.round(controls.target.x * 2) / 2, z = Math.round(controls.target.z * 2) / 2;
+  const item = buildTemplate(shape, x, z, dpi);
+  try {
+    await OBR.scene.items.addItems([item]);
+    choose(item.id);
+  } catch {
+    toast("Owlbear didn't allow that. Your GM can let players draw.");
+  }
+}
+
+function spellMenu(sp, event) {
+  if (!canMove(sp.item, me)) return;
+  const resize = (by) => () => OBR.scene.items.updateItems([sp.id], (drafts) => {
+    for (const d of drafts) resizeDraft(d, sp.shape, Math.max(1, sp.size + by), dpi);
+  }).catch(() => toast("Owlbear didn't allow that change."));
+  openMenu([
+    [`Bigger (${sp.size + 1})`, resize(1)],
+    ...(sp.size > 1 ? [[`Smaller (${sp.size - 1})`, resize(-1)]] : []),
+    [`Remove ${SPELLS[sp.shape].label.toLowerCase()}`, () => OBR.scene.items.deleteItems([sp.id]).catch(() => toast("Owlbear didn't allow that."))],
+  ], event);
+}
+
+function sendSpell(sp) {
+  OBR.broadcast.sendMessage(CHANNEL, { id: sp.id, phase: "spell", x: sp.x, z: sp.z, rot: sp.rotation }).catch(() => {});
+}
+
+// A press on a template: tap selects it, dragging the selected one moves it.
+function pressSpell(sp, event) {
+  const movable = chosen === sp.id && event.button === 0 && canMove(sp.item, me);
+  controls.enabled = !movable;
+  raycaster.ray.intersectPlane(ground, hit);
+  const dx = sp.x - hit.x, dz = sp.z - hit.z;
+  const { clientX, clientY, button } = event;
+  let moved = false, sent = 0;
+  const move = (e) => {
+    if (!e.isPrimary) return;
+    if (!moved && Math.hypot(e.clientX - clientX, e.clientY - clientY) < 7) return;
+    moved = true;
+    if (!movable) return;
+    sliding = sp.id;
+    aim(e);
+    if (!raycaster.ray.intersectPlane(ground, hit)) return;
+    sp.x = Math.round((hit.x + dx) * 2) / 2;
+    sp.z = Math.round((hit.z + dz) * 2) / 2;
+    spells.place(sp);
+    if (performance.now() - sent > 90) { sendSpell(sp); sent = performance.now(); }
+    requestRender();
+  };
+  const up = (e) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    controls.enabled = true;
+    sliding = null;
+    if (moved) { if (movable) { sendSpell(sp); saveSpell(sp); } return; }
+    const now = performance.now();
+    const double = lastTap.id === sp.id && now - lastTap.time < 400;
+    lastTap = { id: double ? null : sp.id, time: now };
+    choose(sp.id);
+    if (button === 2 || double) spellMenu(sp, e);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+function saveSpell(sp) {
+  const position = { x: sp.x * dpi, y: sp.z * dpi }, rotation = sp.rotation;
+  OBR.scene.items.updateItems([sp.id], (drafts) => {
+    for (const d of drafts) Object.assign(d, { position, rotation });
+  }).catch(() => { sp.saved = ""; toast("Owlbear didn't allow that move."); sync(); });
+}
+
+$("aim").addEventListener("pointerdown", (event) => {
+  const sp = spells.get(chosen);
+  if (!sp) return;
+  event.preventDefault();
+  $("aim").setPointerCapture(event.pointerId);
+  sliding = sp.id;
+  let sent = 0;
+  const move = (e) => {
+    aim(e);
+    if (!raycaster.ray.intersectPlane(ground, hit)) return;
+    sp.rotation = (Math.round(THREE.MathUtils.radToDeg(Math.atan2(hit.z - sp.z, hit.x - sp.x)) / 15) * 15 + 360) % 360;
+    spells.place(sp);
+    if (performance.now() - sent > 90) { sendSpell(sp); sent = performance.now(); }
+    requestRender();
+  };
+  const up = () => {
+    for (const [type, fn] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) $("aim").removeEventListener(type, fn);
+    sliding = null;
+    sendSpell(sp);
+    saveSpell(sp);
+  };
+  $("aim").addEventListener("pointermove", move);
+  $("aim").addEventListener("pointerup", up);
+  $("aim").addEventListener("pointercancel", up);
+});
+
+$("spells").onclick = (event) => {
+  if (!$("menu").hidden) return hideMenu();
+  $("picker").hidden = true;
+  select(null);
+  openMenu(Object.entries(SPELLS).map(([shape, { label }]) => [label, () => castSpell(shape)]), event);
+  [...$("menu").children].forEach((button, i) => {
+    button.style.borderLeft = `8px solid ${Object.values(SPELLS)[i].color}`;
+  });
+};
+
 // ---------- scene sync ----------
 let syncing = false;
 let syncAgain = false;
@@ -471,6 +635,8 @@ async function sync() {
       await syncMap(map);
       await syncPieces();
       await syncZones();
+      spells.sync(map ? items.filter((i) => i.visible || me.role === "GM") : [], dpi);
+      if (chosen && sliding === null && !spells.get(chosen) && !items.some((i) => i.id === chosen)) chosen = null;
       showEmptyState(map);
     } while (syncAgain);
   } catch (error) {
@@ -615,6 +781,7 @@ function render(now) {
   const started = performance.now();
   const active = animate(dt, now);
   placeInstances();
+  markCaught();
   renderer.render(scene, camera);
   if (zoneAreas.length && [...pieces.values()].some((p) => p.mini)) {
     const { background } = scene;
@@ -629,6 +796,7 @@ function render(now) {
   }
   updateLabel();
   updateTurner();
+  updateAim();
   if (stats) {
     const info = renderer.info.render;
     $("stats").textContent = `${info.calls} draw calls · ${info.triangles} triangles · ${(performance.now() - started).toFixed(1)} ms`;
@@ -770,6 +938,9 @@ view.addEventListener("pointerdown", (event) => {
   if (!event.isPrimary) { if (drag && !drag.moving) drag = null; return; }
   const piece = pick(event);
   if (!piece) {
+    const sp = spells.pick(raycaster);
+    if (sp) return pressSpell(sp, event);
+    if (chosen) choose(null);
     // A tap on empty ground puts the arrow away; a camera drag leaves it.
     const { clientX, clientY, button } = event;
     window.addEventListener("pointerup", (up) => {
@@ -777,6 +948,7 @@ view.addEventListener("pointerdown", (event) => {
     }, { once: true });
     return;
   }
+  if (chosen) choose(null);
   controls.enabled = !!piece.item.locked;
   raycaster.ray.intersectPlane(ground, hit);
   drag = {
@@ -892,6 +1064,15 @@ async function endDrag(cancelled) {
 }
 
 function onDragMessage({ data, connectionId }) {
+  if (data?.phase === "spell") {
+    const sp = spells.get(data.id);
+    if (sp && sliding !== sp.id && [data.x, data.z, data.rot].every(Number.isFinite)) {
+      Object.assign(sp, { x: data.x, z: data.z, rotation: data.rot });
+      spells.place(sp);
+      requestRender();
+    }
+    return;
+  }
   const piece = pieces.get(data?.id);
   if (piece && data.phase === "turn") {
     if (Number.isFinite(data.deg) && turning?.id !== piece.id) { piece.turn = -THREE.MathUtils.degToRad(data.deg); requestRender(); }
@@ -1119,6 +1300,7 @@ async function openScene(ready) {
   items = [];
   mapId = null;
   selected = null;
+  chosen = null;
   if (!ready) return sync();
   const grid = OBR.scene.grid;
   [dpi, gridType, gridScale] = await Promise.all([grid.getDpi(), grid.getType(), grid.getScale()]);
