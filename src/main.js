@@ -244,7 +244,7 @@ function makePiece(item, type) {
     x: 0, z: 0, tx: 0, tz: 0, itemX: null, itemZ: null,
     lift: 0, tiltX: 0, tiltZ: 0, tvx: 0, tvz: 0,
     wiggle: -1, heldBy: null, heldAt: 0, landing: false,
-    pose: "ready", url: "", mini: null, miniKey: "", turn: null, deg: null,
+    pose: "ready", url: "", mini: null, miniKey: "", turn: null, deg: null, vx: 0, vz: 0, touching: new Set(),
   };
   if (type === "standee") {
     piece.base = new THREE.Mesh(baseGeometry, baseMaterials.hero);
@@ -500,16 +500,47 @@ function showEmptyState(map) {
 
 // ---------- animation ----------
 const dummy = new THREE.Object3D();
+const HOLD = 0.6; // how high a held piece rides: low enough to brush others
+
+// Small standing things rock when bumped; floors, walls and big furniture don't.
+const wobbles = (p) => !p.flat && p.size <= 1.5 && !p.item.locked && PROPS[p.type]?.cat !== "Walls and doors";
+
+// A moving piece knocks the ones it runs into. Only looks: nothing is saved, and
+// each screen works it out from the movement it already sees.
+function bump() {
+  for (const a of pieces.values()) {
+    const speed = Math.hypot(a.vx, a.vz);
+    if (a.flat || (!a.heldBy && !a.landing) || speed < 0.4) continue;
+    for (const b of pieces.values()) {
+      if (b === a || b.heldBy || !wobbles(b)) continue;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const gap = Math.hypot(dx, dz);
+      if (gap >= (a.size + b.size) * 0.45) { a.touching.delete(b.id); continue; }
+      if (a.touching.has(b.id)) continue; // one knock per contact
+      a.touching.add(b.id);
+      // Tip away from the blow: mostly outward, partly the way it was travelling.
+      const nx = dx / (gap || 1) + a.vx / speed, nz = dz / (gap || 1) + a.vz / speed;
+      const length = Math.hypot(nx, nz) || 1;
+      const force = Math.min(8, 3.5 + speed) / Math.max(1, b.size);
+      b.tvx += (nz / length) * force;
+      b.tvz -= (nx / length) * force;
+    }
+  }
+}
+
 function animate(dt, now) {
   let active = false;
+  bump();
   for (const p of pieces.values()) {
     if (p.heldBy && p.heldBy !== "me" && now - p.heldAt > 5000) { p.heldBy = null; p.landing = true; }
     const ease = 1 - Math.exp(-dt * 16);
     const px = p.x, pz = p.z;
     p.x += (p.tx - p.x) * ease;
     p.z += (p.tz - p.z) * ease;
-    const liftTo = p.heldBy ? 0.9 : p.landing && Math.hypot(p.tx - p.x, p.tz - p.z) > 0.3 ? 0.65 : 0;
+    const liftTo = p.heldBy ? HOLD : p.landing && Math.hypot(p.tx - p.x, p.tz - p.z) > 0.3 ? HOLD * 0.75 : 0;
     p.lift += (liftTo - p.lift) * ease;
+    p.vx = (p.x - px) / dt;
+    p.vz = (p.z - pz) / dt;
     // A damped spring: lean with the movement, then swing back.
     const clamp = (v) => Math.max(-0.35, Math.min(0.35, v));
     const leanX = clamp(((p.z - pz) / dt) * 0.045);
