@@ -244,7 +244,7 @@ function makePiece(item, type) {
     x: 0, z: 0, tx: 0, tz: 0, itemX: null, itemZ: null,
     lift: 0, tiltX: 0, tiltZ: 0, tvx: 0, tvz: 0,
     wiggle: -1, heldBy: null, heldAt: 0, landing: false,
-    pose: "ready", url: "", mini: null, miniKey: "",
+    pose: "ready", url: "", mini: null, miniKey: "", turn: null, deg: null,
   };
   if (type === "standee") {
     piece.base = new THREE.Mesh(baseGeometry, baseMaterials.hero);
@@ -265,6 +265,7 @@ function removePiece(piece) {
     dropMini(piece);
   }
   pieces.delete(piece.id);
+  if (selected === piece.id) selected = null;
   if (drag?.piece === piece) endDrag(true);
 }
 
@@ -376,6 +377,9 @@ async function syncPieces() {
       piece.size = Math.max(0.3, Math.min(def.w * sx, def.h * sz));
       piece.flat = !!def.flat;
     }
+    // A new saved facing replaces any live preview.
+    const deg = degreesOf(piece);
+    if (piece.deg !== deg) { piece.deg = deg; piece.turn = null; }
     // React only when the saved position changes, not on every scene update.
     const moved = piece.itemX === null || Math.hypot(x - piece.itemX, z - piece.itemZ) > 0.01;
     piece.itemX = x;
@@ -546,6 +550,7 @@ function placeInstances() {
     const mesh = propMeshes[p.type];
     if (mesh) {
       if (mesh.count < mesh.instanceMatrix.count) {
+        p.body.rotation.y = facing(p);
         p.holder.updateMatrixWorld(true);
         mesh.userData.ids[mesh.count] = p.id;
         mesh.setMatrixAt(mesh.count++, p.body.matrixWorld);
@@ -554,7 +559,7 @@ function placeInstances() {
       // Turn standees to face the camera.
       p.holder.getWorldPosition(dummy.position);
       // Flat art turns to face the camera; a mini keeps its own facing.
-      p.body.rotation.y = p.mini ? yawOf(p.item) : Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
+      p.body.rotation.y = p.mini ? facing(p) : Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
       keepHeroVisible(p);
     }
     dummy.position.set(p.x, 0.03, p.z);
@@ -592,12 +597,113 @@ function render(now) {
     scene.background = background;
   }
   updateLabel();
+  updateTurner();
   if (stats) {
     const info = renderer.info.render;
     $("stats").textContent = `${info.calls} draw calls · ${info.triangles} triangles · ${(performance.now() - started).toFixed(1)} ms`;
   }
   if (active) requestRender();
   else last = 0;
+}
+
+// ---------- turning ----------
+let selected = null; // id of the tapped piece that shows its turn arrow
+let turning = null;  // {id, deg, sent} while the handle is dragged
+
+const degreesOf = (p) => ((p.item.rotation || 0) + (p.type === "standee" ? p.item.metadata[KEY.face] || 0 : 0)) % 360;
+function facing(p) { return p.turn ?? -THREE.MathUtils.degToRad(degreesOf(p)); }
+const canTurn = (p) => !!p && !p.item.locked && canMove(p.item, me) && (p.type !== "standee" || !!p.mini);
+
+const marker = new THREE.Group();
+const markerMaterial = new THREE.MeshBasicMaterial({ color: "#ffd45a", transparent: true, depthTest: false, side: THREE.DoubleSide });
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48).rotateX(-Math.PI / 2), markerMaterial);
+const head = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position",
+  new THREE.Float32BufferAttribute([-0.22, 0, 0, 0.22, 0, 0, 0, 0, 0.34], 3)), markerMaterial);
+marker.add(ring, head);
+marker.visible = false;
+ring.renderOrder = head.renderOrder = 20;
+scene.add(marker);
+
+function reach(p) {
+  const def = PROPS[p.type];
+  return (def ? Math.max(def.w * p.body.scale.x, def.h * p.body.scale.z) : p.size) * 0.5 + 0.08;
+}
+
+function updateTurner() {
+  const p = pieces.get(selected);
+  const show = canTurn(p) && !p.heldBy;
+  const handle = $("turn");
+  const was = marker.visible;
+  marker.visible = show;
+  handle.hidden = !show || !$("menu").hidden || !$("picker").hidden;
+  if (was !== show) requestRender();
+  if (!show) return;
+  const yaw = facing(p), r = reach(p);
+  marker.position.set(p.x, 0.04, p.z);
+  marker.rotation.y = yaw;
+  ring.scale.setScalar(r);
+  head.position.set(0, 0, r);
+  hit.set(p.x + Math.sin(yaw) * (r + 0.62), 0.04, p.z + Math.cos(yaw) * (r + 0.62)).project(camera);
+  handle.style.left = `${((hit.x + 1) / 2) * view.clientWidth}px`;
+  handle.style.top = `${((1 - hit.y) / 2) * view.clientHeight}px`;
+}
+
+function select(id) {
+  if (selected === id) return;
+  selected = id;
+  requestRender();
+}
+
+function setFacing(piece, degrees) {
+  const deg = ((degrees % 360) + 360) % 360;
+  piece.turn = -THREE.MathUtils.degToRad(deg);
+  requestRender();
+  return OBR.scene.items.updateItems([piece.id], (drafts) => {
+    for (const d of drafts) {
+      if (piece.type === "standee") {
+        d.metadata[KEY.face] = (deg - (d.rotation || 0) + 360) % 360;
+        continue;
+      }
+      // Turn around the middle of the piece, wherever its anchor point is.
+      const by = THREE.MathUtils.degToRad(deg - d.rotation);
+      const cx = piece.itemX * dpi, cy = piece.itemZ * dpi;
+      const x = d.position.x - cx, y = d.position.y - cy;
+      d.position = { x: cx + x * Math.cos(by) - y * Math.sin(by), y: cy + x * Math.sin(by) + y * Math.cos(by) };
+      d.rotation = deg;
+    }
+  }).catch(() => { piece.turn = null; toast("Owlbear didn't allow that turn."); requestRender(); });
+}
+
+$("turn").addEventListener("pointerdown", (event) => {
+  const p = pieces.get(selected);
+  if (!canTurn(p)) return;
+  event.preventDefault();
+  $("turn").setPointerCapture(event.pointerId);
+  turning = { id: p.id, deg: null, sent: 0 };
+});
+$("turn").addEventListener("pointermove", (event) => {
+  const p = turning && pieces.get(turning.id);
+  if (!p) return;
+  aim(event);
+  if (!raycaster.ray.intersectPlane(ground, hit)) return;
+  const yaw = Math.atan2(hit.x - p.x, hit.z - p.z);
+  turning.deg = ((Math.round(-THREE.MathUtils.radToDeg(yaw) / 15) * 15) + 360) % 360;
+  p.turn = -THREE.MathUtils.degToRad(turning.deg);
+  if (performance.now() - turning.sent > 90) {
+    OBR.broadcast.sendMessage(CHANNEL, { id: p.id, phase: "turn", deg: turning.deg }).catch(() => {});
+    turning.sent = performance.now();
+  }
+  requestRender();
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  $("turn").addEventListener(type, () => {
+    const done = turning;
+    turning = null;
+    const p = done && pieces.get(done.id);
+    if (!p || done.deg === null) return;
+    OBR.broadcast.sendMessage(CHANNEL, { id: p.id, phase: "turn", deg: done.deg }).catch(() => {});
+    setFacing(p, done.deg);
+  });
 }
 
 // ---------- picking, dragging, menus ----------
@@ -632,7 +738,14 @@ view.addEventListener("pointerdown", (event) => {
   hideMenu();
   if (!event.isPrimary) { if (drag && !drag.moving) drag = null; return; }
   const piece = pick(event);
-  if (!piece) return;
+  if (!piece) {
+    // A tap on empty ground puts the arrow away; a camera drag leaves it.
+    const { clientX, clientY } = event;
+    window.addEventListener("pointerup", (up) => {
+      if (Math.hypot(up.clientX - clientX, up.clientY - clientY) < 7) select(null);
+    }, { once: true });
+    return;
+  }
   controls.enabled = !!piece.item.locked;
   raycaster.ray.intersectPlane(ground, hit);
   drag = {
@@ -671,10 +784,10 @@ window.addEventListener("pointerup", (event) => {
   const { piece, moving, button } = drag;
   if (moving) return endDrag(false);
   drag = null;
-  if (button === 2) return showMenu(piece, event);
+  if (button === 2) { select(null); return showMenu(piece, event); }
   const now = performance.now();
-  if (lastTap.id === piece.id && now - lastTap.time < 400) { showMenu(piece, event); lastTap.id = null; }
-  else lastTap = { id: piece.id, time: now };
+  if (lastTap.id === piece.id && now - lastTap.time < 400) { select(null); showMenu(piece, event); lastTap.id = null; }
+  else { lastTap = { id: piece.id, time: now }; select(piece.id); }
 });
 window.addEventListener("pointercancel", () => { controls.enabled = true; if (drag?.moving) endDrag(true); drag = null; });
 view.addEventListener("contextmenu", (event) => event.preventDefault());
@@ -749,6 +862,10 @@ async function endDrag(cancelled) {
 
 function onDragMessage({ data, connectionId }) {
   const piece = pieces.get(data?.id);
+  if (piece && data.phase === "turn") {
+    if (Number.isFinite(data.deg) && turning?.id !== piece.id) { piece.turn = -THREE.MathUtils.degToRad(data.deg); requestRender(); }
+    return;
+  }
   if (!piece || piece.heldBy === "me" || !Number.isFinite(data.x) || !Number.isFinite(data.z)) return;
   if (piece.heldBy && piece.heldBy !== connectionId) return;
   piece.tx = data.x;
@@ -776,7 +893,7 @@ function showMenu(piece, event) {
       }
     }
     if (allowed && piece.mini) {
-      const turn = (by) => () => update(piece, (d) => { d.rotation = (d.rotation + by + 360) % 360; });
+      const turn = (by) => () => setFacing(piece, degreesOf(piece) + by);
       entries.push(["Turn left", turn(-45)], ["Turn right", turn(45)]);
     }
     if (allowed && piece.item.layer === "CHARACTER") {
@@ -794,13 +911,7 @@ function showMenu(piece, event) {
       })]);
     }
   } else {
-    if (allowed) entries.push(["Turn", () => update(piece, (d) => {
-      // Turn around the middle of the piece, wherever its anchor point is.
-      const cx = piece.itemX * dpi, cy = piece.itemZ * dpi;
-      const x = d.position.x - cx, y = d.position.y - cy;
-      d.position = { x: cx - y, y: cy + x };
-      d.rotation = (d.rotation + 90) % 360;
-    })]);
+    if (allowed) entries.push(["Turn", () => setFacing(piece, degreesOf(piece) + 90)]);
     const grow = (factor) => update(piece, (d) => {
       // Resize around the middle of the piece.
       const cx = piece.itemX * dpi, cy = piece.itemZ * dpi;
@@ -882,7 +993,7 @@ function buildPicker() {
   }));
   fillPicker();
 }
-$("add").onclick = () => { hideMenu(); $("picker").hidden = !$("picker").hidden; };
+$("add").onclick = () => { hideMenu(); select(null); $("picker").hidden = !$("picker").hidden; };
 $("closePicker").onclick = () => { $("picker").hidden = true; };
 $("search").oninput = () => fillPicker();
 
@@ -927,6 +1038,7 @@ async function openScene(ready) {
   unsubscribe = [];
   items = [];
   mapId = null;
+  selected = null;
   if (!ready) return sync();
   const grid = OBR.scene.grid;
   [dpi, gridType, gridScale] = await Promise.all([grid.getDpi(), grid.getType(), grid.getScale()]);

@@ -4,6 +4,7 @@ export const KEY = {
   map: `${NS}/map`,      // scene: id of the map shown in 3D
   prop: `${NS}/prop`,    // item: id from props/catalog.json
   mini: `${NS}/mini`,    // item: a name in MINIS, or "none"; absent = match by token name
+  face: `${NS}/face`,    // item: extra turn of a mini in degrees, so the flat token art stays put
   pose: `${NS}/pose`,    // item: "crouch" | "prone" (absent = ready to fight)
   zone: `${NS}/zone`,    // item: "smoke" | "darkness"
   enemy: `${NS}/enemy`,  // item: true

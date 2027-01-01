@@ -26,7 +26,9 @@ Owlbear's fog of war is not shown in the 3D view.
 
 ## Minis
 
-A token named Altair, Amelie, Talu or Wolfwood uses that mini automatically. Right-click (double tap) a token for **Choose mini…**, poses and turning.
+A token named Altair, Amelie, Talu or Wolfwood uses that mini automatically. Right-click (double tap) a token for **Choose mini…** and poses.
+
+Tap a mini or prop once to show its arrow, then drag the round handle to turn it.
 
 ## Credits
 
