@@ -257,7 +257,8 @@ function removePiece(piece) {
 
 function styleStandee(piece, item) {
   const [w, h] = imageSize(item);
-  piece.size = Math.max(w, h) || 1;
+  // A mini fills the token's squares; taller token art must not inflate it.
+  piece.size = (miniFor(item) ? Math.min(w, h) : Math.max(w, h)) || 1;
   const width = piece.size * 0.95; // never wider than the base
   const height = width / (w / h || 1);
   piece.base.scale.set(piece.size, 1, piece.size);
@@ -304,7 +305,7 @@ function fadeMini(piece) {
 function styleMini(piece, item) {
   const name = miniFor(item);
   const key = name ? `${name}-${piece.pose}` : "";
-  piece.mini?.scale.setScalar(piece.size * 1.3);
+  piece.mini?.scale.setScalar(piece.size);
   fadeMini(piece);
   piece.card.visible = !piece.mini;
   if (piece.miniKey === key) return;
@@ -315,7 +316,7 @@ function styleMini(piece, item) {
     dropMini(piece);
     piece.mini = model;
     model.position.y = 0.1;
-    model.scale.setScalar(piece.size * 1.3);
+    model.scale.setScalar(piece.size);
     piece.body.add(model);
     piece.card.visible = false;
     fadeMini(piece);
