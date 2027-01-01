@@ -1,7 +1,7 @@
 import OBR, { buildShape } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, ZONES, miniFor, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ZONES, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { loadMini } from "./minis.js";
 import { sound, play, unlock } from "./sounds.js";
@@ -319,7 +319,7 @@ function fadeMini(piece) {
 function styleMini(piece, item) {
   const name = miniFor(item);
   const key = name ? `${name}-${piece.pose}` : "";
-  piece.mini?.scale.setScalar(piece.size);
+  piece.mini?.scale.setScalar(piece.size * (MINI_SCALE[name] ?? 1));
   fadeMini(piece);
   piece.card.visible = !piece.mini;
   if (piece.miniKey === key) return;
@@ -330,7 +330,7 @@ function styleMini(piece, item) {
     dropMini(piece);
     piece.mini = model;
     model.position.y = 0.1;
-    model.scale.setScalar(piece.size);
+    model.scale.setScalar(piece.size * (MINI_SCALE[name] ?? 1));
     piece.body.add(model);
     piece.card.visible = false;
     fadeMini(piece);

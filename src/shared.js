@@ -12,6 +12,9 @@ export const KEY = {
 };
 export const MINIS = { altair: "Altair", amelie: "Amelie", talu: "Talu", wolfwood: "Wolfwood" };
 
+// Characters who stand taller or shorter than the rest.
+export const MINI_SCALE = { talu: 1.15 }; // giantborn
+
 // Which mini a token uses: the one picked for it, else one whose name it carries.
 export function miniFor(item) {
   if (item.layer !== "CHARACTER") return null;
