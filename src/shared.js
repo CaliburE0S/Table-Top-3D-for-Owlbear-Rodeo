@@ -11,19 +11,42 @@ export const KEY = {
   enemy: `${NS}/enemy`,  // item: true
   auto: `${NS}/auto`,    // item: "hidden" | "revealed", set by auto-hide
 };
-export const MINIS = { altair: "Altair", amelie: "Amelie", talu: "Talu", wolfwood: "Wolfwood" };
+const PARTY = { altair: "Altair", amelie: "Amelie", talu: "Talu", wolfwood: "Wolfwood" };
+
+// Non-player characters: label, and the token names that pick them. Enemy
+// tokens can be matched too. The more exact names come first.
+const NPCS = {
+  lareth: ["Lareth the Defiled", "lareth"],
+  goblin_archer: ["Goblin archer", "goblin archer"],
+  goblin_brawler: ["Goblin brawler", "goblin brawler"],
+  goblin_scimitar: ["Goblin scimitar", "goblin scimitar", "goblin"],
+  bugbear: ["Bugbear", "bugbear"],
+  cultist_caster: ["Cultist spellcaster", "cultist spellcaster", "cultist caster", "cult spellcaster"],
+  cultist_warrior: ["Cultist warrior", "cultist warrior", "cultist"],
+  mercenary_2: ["Mercenary 2", "mercenary 2", "mercinary 2"],
+  mercenary_1: ["Mercenary 1", "mercenary", "mercinary"],
+};
+// These have one model: no crouch, and prone tips it onto its side.
+export const ONE_POSE = new Set(Object.keys(NPCS));
+export const MINIS = { ...PARTY, ...Object.fromEntries(Object.entries(NPCS).map(([id, [label]]) => [id, label])) };
 
 // Characters who stand taller or shorter than the rest.
-export const MINI_SCALE = { talu: 1.15 }; // giantborn
+export const MINI_SCALE = {
+  talu: 1.15, // giantborn
+  goblin_scimitar: 0.85, goblin_archer: 0.72, goblin_brawler: 0.8, // heads about 2/3 of the party's (raised weapons count in the height)
+  bugbear: 1.25, mercenary_2: 1.08, // his spear stands above his head
+};
 
 // Which mini a token uses: the one picked for it, else one whose name it carries.
 export function miniFor(item) {
   if (item.layer !== "CHARACTER") return null;
   const picked = item.metadata[KEY.mini];
   if (picked) return MINIS[picked] ? picked : null;
-  if (item.metadata[KEY.enemy]) return null;
-  const name = `${item.text?.plainText ?? ""} ${item.name ?? ""}`.toLowerCase();
-  return Object.keys(MINIS).find((id) => new RegExp(`\\b${id}\\b`).test(name.replace(/_/g, " "))) ?? null;
+  const name = `${item.text?.plainText ?? ""} ${item.name ?? ""}`.toLowerCase().replace(/[_-]+/g, " ");
+  const named = (words) => new RegExp(`\\b${words}s?\\b`).test(name);
+  // An enemy never borrows a party member's look, whatever it's called.
+  const party = item.metadata[KEY.enemy] ? undefined : Object.keys(PARTY).find(named);
+  return party ?? Object.keys(NPCS).find((id) => NPCS[id].slice(1).some(named)) ?? null;
 }
 
 export const ZONES = {

@@ -21,9 +21,9 @@
   #view canvas { display: block; position: absolute; inset: 0; }
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 24px;
     align-items: center; justify-content: center; text-align: center; }
-  #menu { position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 5px;
+  #menu { position: absolute; max-height: calc(100% - 8px); overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 5px;
     background: #2a2f42; border: 1px solid #bb99ff; border-radius: 8px; z-index: 3; }
-  #menu button { text-align: left; padding: 9px 14px; }
+  #menu button { flex: none; text-align: left; padding: 9px 14px; }
   #distance, #toast, #stats { position: absolute; background: #111420ee; border-radius: 6px;
     padding: 5px 9px; pointer-events: none; z-index: 2; white-space: nowrap; }
   #distance { transform: translateX(-50%); font-weight: 700; font-size: 15px; }

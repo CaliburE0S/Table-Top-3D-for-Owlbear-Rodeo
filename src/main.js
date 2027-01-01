@@ -1,7 +1,7 @@
 import OBR, { buildShape } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { LINK_KEY, mySheets, readHealth } from "./link.js";
@@ -1177,7 +1177,8 @@ function showMenu(piece, event) {
   const allowed = canMove(piece.item, me);
   if (piece.type === "standee") {
     if (allowed) {
-      for (const [pose, label] of [["ready", "Ready to fight"], ["crouch", "Crouch"], ["prone", "Prone"]]) {
+      const poses = [["ready", "Ready to fight"], ["crouch", "Crouch"], ["prone", "Prone"]];
+      for (const [pose, label] of ONE_POSE.has(miniFor(piece.item)) ? poses.filter(([id]) => id !== "crouch") : poses) {
         entries.push([`${piece.pose === pose ? "● " : ""}${label}`, () => update(piece, (d) => {
           if (pose === "ready") delete d.metadata[KEY.pose];
           else d.metadata[KEY.pose] = pose;

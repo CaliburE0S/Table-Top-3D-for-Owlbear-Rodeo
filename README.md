@@ -34,6 +34,10 @@ Tap **Link token**, then tap your token. It links to your own sheet from the DC2
 
 Linked tokens show a health bar with current, max and temporary HP, visible to everyone. It appears once the sheet has saved with version 0.32.0 or later (change anything on it, such as HP).
 
+## NPC minis
+
+Name a token Lareth, Goblin, Goblin archer, Goblin brawler, Bugbear, Cultist, Cultist spellcaster, Mercenary or Mercenary 2, or pick one under **Choose mini…**. NPCs don't crouch; prone tips them onto their side.
+
 ## Smoke and darkness
 
 As GM, right-click (double tap) the board and pick **Add smoke** or **Add darkness**. Right-click inside one to resize or remove it. Enemies inside are hidden from players.
