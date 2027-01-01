@@ -923,10 +923,6 @@ function showMenu(piece, event) {
         })]);
       }
     }
-    if (allowed && piece.mini) {
-      const turn = (by) => () => setFacing(piece, degreesOf(piece) + by);
-      entries.push(["Turn left", turn(-45)], ["Turn right", turn(45)]);
-    }
     if (allowed && piece.item.layer === "CHARACTER") {
       const current = miniFor(piece.item);
       entries.push(["Choose mini…", () => openMenu([...Object.entries(MINIS), ["none", "Flat art"]].map(([id, label]) => [
