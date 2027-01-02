@@ -30,6 +30,7 @@ const NPCS = {
   patrol_mace: ["Patrolman mace", "patrolman mace", "patrolman verbobonc mace", "patrolman", "patrollman"],
   cultist_caster: ["Cultist spellcaster", "cultist spellcaster", "cultist caster", "cult spellcaster"],
   cultist_warrior: ["Cultist warrior", "cultist warrior", "cultist"],
+  green_dragon: ["Green dragon", "green dragon", "green dragona"],
   arenea: ["Arenea", "arenea", "aranea"],
   ogre: ["Ogre", "ogre"],
   mercenary_bowman: ["Mercenary bowman", "mercenary bowman", "mercenary archer", "mercinary bowman"],
@@ -41,9 +42,9 @@ export const ONE_POSE = new Set(Object.keys(NPCS));
 // Players pick from the party only; the GM gets everyone.
 export const minisFor = (role) => Object.keys(MINIS).filter((id) => role === "GM" || id in PARTY);
 // NPCs that fight against the party. A new token of one is marked as an enemy.
-export const isFoe = (id) => id in NPCS && !/^(mercenary|patrol)/.test(id);
+export const isFoe = (id) => id in NPCS && !id.startsWith("mercenary");
 // Squares a new token covers along each side (1 if not listed).
-export const FOOTPRINT = { ogre: 2 };
+export const FOOTPRINT = { ogre: 2, green_dragon: 4 };
 export const MINIS = { ...PARTY, ...Object.fromEntries(Object.entries(NPCS).map(([id, [label]]) => [id, label])) };
 
 // Characters who stand taller or shorter than the rest.
@@ -52,6 +53,7 @@ export const MINI_SCALE = {
   goblin_scimitar: 0.85, goblin_archer: 0.72, goblin_brawler: 0.8, // heads about 2/3 of the party's (raised weapons count in the height)
   bugbear: 1.25, mercenary_2: 1.08, // his spear stands above his head
   gnoll: 1.15, gnoll_javelin: 1.25, gnoll_brute: 1.35, gnoll_boss: 1.5, // his spear tip counts toward height
+  green_dragon: 0.6, // fills its 4x4 squares and stands about 2.4 squares tall
   arenea: 0.33, // a third of a person's height, which just fills one square
 };
 

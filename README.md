@@ -40,7 +40,7 @@ Tap **+ Add token** and pick a model. The token appears near the middle of your 
 
 ## NPC minis
 
-Name a token Lareth, Goblin, Goblin archer, Goblin brawler, Bugbear, Cultist, Cultist spellcaster, Mercenary, Mercenary 2, Mercenary bowman, Arenea, Gnoll, Gnoll brute, Gnoll boss, Gnoll javelin thrower, Patrolman axe, Patrolman elf, Patrolman mace or Ogre (new Ogre tokens cover 2x2 squares), or pick one under **Choose mini…**. NPCs don't crouch; prone tips them onto their side.
+Name a token Lareth, Goblin, Goblin archer, Goblin brawler, Bugbear, Cultist, Cultist spellcaster, Mercenary, Mercenary 2, Mercenary bowman, Arenea, Green dragon (new tokens cover 4x4 squares), Gnoll, Gnoll brute, Gnoll boss, Gnoll javelin thrower, Patrolman axe, Patrolman elf, Patrolman mace or Ogre (new Ogre tokens cover 2x2 squares), or pick one under **Choose mini…**. NPCs don't crouch; prone tips them onto their side.
 
 ## Smoke and darkness
 
@@ -71,3 +71,7 @@ The **Detail** button is saved per device. Low (the default) is best for tablets
 ## Add from the board
 
 Right-click (or double-tap) an empty square and choose **Add token** or **Add prop** (GM) to place it there.
+
+## Enemies by default
+
+Monster and patrolman tokens are marked as enemies as soon as they appear (added or named). Mercenaries are not. **Unmark enemy** sticks.

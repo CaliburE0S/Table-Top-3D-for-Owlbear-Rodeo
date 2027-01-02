@@ -1274,7 +1274,7 @@ function showMenu(piece, event) {
     if (me.role === "GM" && piece.item.layer === "CHARACTER") {
       const enemy = !!piece.item.metadata[KEY.enemy];
       entries.push([enemy ? "Unmark enemy" : "Mark as enemy", () => update(piece, (d) => {
-        if (enemy) delete d.metadata[KEY.enemy];
+        if (enemy) d.metadata[KEY.enemy] = false;
         else d.metadata[KEY.enemy] = true;
       })]);
     }

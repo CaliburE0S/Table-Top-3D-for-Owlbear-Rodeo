@@ -1,9 +1,8 @@
 import OBR from "@owlbear-rodeo/sdk";
-import { KEY, NS, ZONES, insideZone, autoHideStep } from "./shared.js";
+import { KEY, NS, ZONES, insideZone, autoHideStep, miniFor, isFoe } from "./shared.js";
 
 const icon = new URL("icon.svg", location.href).pathname;
 const has = (key) => ({ key: ["metadata", key], value: undefined, operator: "!=" });
-const lacks = (key) => ({ key: ["metadata", key], value: undefined, operator: "==" });
 const layer = (value) => ({ key: "layer", value });
 
 function createMenus() {
@@ -34,7 +33,7 @@ function createMenus() {
   OBR.contextMenu.create({
     id: `${NS}/enemy`,
     icons: [
-      { icon, label: "Mark as enemy", filter: { roles: ["GM"], every: [layer("CHARACTER"), lacks(KEY.enemy)] } },
+      { icon, label: "Mark as enemy", filter: { roles: ["GM"], every: [layer("CHARACTER"), { key: ["metadata", KEY.enemy], value: true, operator: "!=" }] } },
       { icon, label: "Unmark enemy", filter: { roles: ["GM"], every: [layer("CHARACTER")] } },
     ],
     onClick: (context) => {
@@ -42,7 +41,7 @@ function createMenus() {
       OBR.scene.items.updateItems(context.items, (drafts) => {
         for (const d of drafts) {
           if (mark) d.metadata[KEY.enemy] = true;
-          else delete d.metadata[KEY.enemy];
+          else d.metadata[KEY.enemy] = false; // remembered, so it isn't marked again
         }
       });
     },
@@ -60,6 +59,15 @@ async function autoHide() {
       again = false;
       if ((await OBR.player.getRole()) !== "GM" || !(await OBR.scene.isReady())) continue;
       const items = await OBR.scene.items.getItems();
+      // Monster tokens are enemies from the start, however they were brought out.
+      const foes = items.filter((i) => i.metadata[KEY.enemy] === undefined && isFoe(miniFor(i))).map((i) => i.id);
+      if (foes.length) {
+        await OBR.scene.items.updateItems(foes, (drafts) => {
+          for (const d of drafts) d.metadata[KEY.enemy] = true;
+        });
+        again = true;
+        continue;
+      }
       const zones = [];
       for (const z of items.filter((i) => i.metadata[KEY.zone])) {
         zones.push([z, await OBR.scene.items.getItemBounds([z.id])]);
