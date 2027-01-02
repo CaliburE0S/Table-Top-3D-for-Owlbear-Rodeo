@@ -23,6 +23,9 @@ const NPCS = {
   bugbear: ["Bugbear", "bugbear"],
   cultist_caster: ["Cultist spellcaster", "cultist spellcaster", "cultist caster", "cult spellcaster"],
   cultist_warrior: ["Cultist warrior", "cultist warrior", "cultist"],
+  arenea: ["Arenea", "arenea", "aranea"],
+  ogre: ["Ogre", "ogre"],
+  mercenary_bowman: ["Mercenary bowman", "mercenary bowman", "mercenary archer", "mercinary bowman"],
   mercenary_2: ["Mercenary 2", "mercenary 2", "mercinary 2"],
   mercenary_1: ["Mercenary 1", "mercenary", "mercinary"],
 };
@@ -32,6 +35,8 @@ export const ONE_POSE = new Set(Object.keys(NPCS));
 export const minisFor = (role) => Object.keys(MINIS).filter((id) => role === "GM" || id in PARTY);
 // NPCs that fight against the party. A new token of one is marked as an enemy.
 export const isFoe = (id) => id in NPCS && !id.startsWith("mercenary");
+// Squares a new token covers along each side (1 if not listed).
+export const FOOTPRINT = { ogre: 2 };
 export const MINIS = { ...PARTY, ...Object.fromEntries(Object.entries(NPCS).map(([id, [label]]) => [id, label])) };
 
 // Characters who stand taller or shorter than the rest.
@@ -39,6 +44,7 @@ export const MINI_SCALE = {
   talu: 1.15, // giantborn
   goblin_scimitar: 0.85, goblin_archer: 0.72, goblin_brawler: 0.8, // heads about 2/3 of the party's (raised weapons count in the height)
   bugbear: 1.25, mercenary_2: 1.08, // his spear stands above his head
+  arenea: 0.33, // a third of a person's height, which just fills one square
 };
 
 // Which mini a token uses: the one picked for it, else one whose name it carries.

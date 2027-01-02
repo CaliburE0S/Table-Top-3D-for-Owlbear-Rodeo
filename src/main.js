@@ -1,7 +1,7 @@
 import OBR, { buildShape, buildImage } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, minisFor, isFoe, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, minisFor, isFoe, FOOTPRINT, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { LINK_KEY, mySheets, readHealth } from "./link.js";
@@ -705,8 +705,9 @@ const portrait = (id) => new URL(`./tokens/${id}.png`, import.meta.url).href;
 
 async function addToken(id) {
   if (!mapRect) return toast("Send a map to 3D first.");
-  let [x, z] = snap(controls.target.x, controls.target.z, 1, 1);
-  const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < (p.size + 1) * 0.45);
+  const span = FOOTPRINT[id] ?? 1;
+  let [x, z] = snap(controls.target.x, controls.target.z, span, span);
+  const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < (p.size + span) * 0.45);
   const offsets = [];
   for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) offsets.push([i, j]);
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
@@ -714,7 +715,7 @@ async function addToken(id) {
   if (free) { x += free[0]; z += free[1]; }
   const item = buildImage(
     { width: 384, height: 384, url: portrait(id), mime: "image/png" },
-    { dpi: 384, offset: { x: 192, y: 192 } }, // one grid square
+    { dpi: 384 / span, offset: { x: 192, y: 192 } }, // span squares wide
   )
     .position({ x: x * dpi, y: z * dpi }).layer("CHARACTER").name(MINIS[id])
     .metadata(isFoe(id) ? { [KEY.mini]: id, [KEY.enemy]: true } : { [KEY.mini]: id })

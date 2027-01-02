@@ -40,7 +40,7 @@ Tap **+ Add token** and pick a model. The token appears near the middle of your 
 
 ## NPC minis
 
-Name a token Lareth, Goblin, Goblin archer, Goblin brawler, Bugbear, Cultist, Cultist spellcaster, Mercenary or Mercenary 2, or pick one under **Choose mini…**. NPCs don't crouch; prone tips them onto their side.
+Name a token Lareth, Goblin, Goblin archer, Goblin brawler, Bugbear, Cultist, Cultist spellcaster, Mercenary, Mercenary 2, Mercenary bowman, Arenea or Ogre (new Ogre tokens cover 2x2 squares), or pick one under **Choose mini…**. NPCs don't crouch; prone tips them onto their side.
 
 ## Smoke and darkness
 
