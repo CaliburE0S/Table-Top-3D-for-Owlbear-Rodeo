@@ -6,6 +6,7 @@ import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobT
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { LINK_KEY, mySheets, readHealth } from "./link.js";
 import { loadMini } from "./minis.js";
+import { cloud, fxTime } from "./fx.js";
 import { sound, play, unlock } from "./sounds.js";
 
 const $ = (id) => document.getElementById(id);
@@ -36,11 +37,11 @@ controls.maxPolarAngle = Math.PI * 0.47;
 controls.minDistance = 3;
 controls.screenSpacePanning = false;
 
-let low = store.get("low", false);
+let hd = store.get("hd", false);
 function resize() {
   const w = view.clientWidth || 1;
   const h = view.clientHeight || 1;
-  renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(hd ? Math.max(devicePixelRatio, 1.5) : devicePixelRatio, 2));
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -320,14 +321,14 @@ function fadeMini(piece) {
 
 function styleMini(piece, item) {
   const name = miniFor(item);
-  const key = name ? `${name}-${piece.pose}` : "";
+  const key = name ? `${name}-${piece.pose}${hd ? "-hd" : ""}` : "";
   piece.mini?.scale.setScalar(piece.size * (MINI_SCALE[name] ?? 1));
   fadeMini(piece);
   piece.card.visible = !piece.mini;
   if (piece.miniKey === key) return;
   piece.miniKey = key;
   if (!name) { dropMini(piece); piece.card.visible = true; return; }
-  loadMini(name, piece.pose).then((model) => {
+  loadMini(name, piece.pose, hd).then((model) => {
     if (piece.miniKey !== key || pieces.get(piece.id) !== piece) return;
     dropMini(piece);
     piece.mini = model;
@@ -338,7 +339,7 @@ function styleMini(piece, item) {
     fadeMini(piece);
     requestRender();
     // Have the other poses ready so switching is instant.
-    for (const pose of ["ready", "crouch", "prone"]) loadMini(name, pose).catch(() => {});
+    for (const pose of ["ready", "crouch", "prone"]) loadMini(name, pose, hd).catch(() => {});
   }).catch(() => { piece.miniKey = ""; toast(`${MINIS[name]}'s mini didn't load.`); });
 }
 
@@ -425,7 +426,7 @@ function keepHeroVisible(p) {
 
 async function syncZones() {
   const zones = items.filter((i) => i.metadata[KEY.zone] && (i.visible || me.role === "GM"));
-  const key = zones.map((z) => `${z.id}:${z.lastModified}:${z.metadata[KEY.zone]}`).join() + me.role + dpi;
+  const key = zones.map((z) => `${z.id}:${z.lastModified}:${z.metadata[KEY.zone]}`).join() + me.role + dpi + hd;
   if (key === zoneKey) return;
   zoneKey = key;
   const built = [];
@@ -439,7 +440,23 @@ async function syncZones() {
       const mesh = new THREE.Mesh(round ? domeGeometry : new THREE.BoxGeometry(2, 1, 2).translate(0, 0.5, 0), me.role === "GM" ? darkGM : darkPlayer);
       mesh.position.set(x, 0, z);
       mesh.scale.set(rx, 2, rz);
-      built.push(mesh);
+      if (hd) {
+        // For players: a blacked-out floor and a rounded heart under the churning edge.
+        if (me.role !== "GM") {
+          const heart = new THREE.Mesh(domeGeometry, darkPlayer);
+          heart.position.set(x, 0, z);
+          heart.scale.set(rx * 0.72, 1.35, rz * 0.72);
+          const floor = new THREE.Mesh(round ? new THREE.CircleGeometry(0.94, 48) : new THREE.PlaneGeometry(1.88, 1.88), darkPlayer);
+          floor.rotation.x = -Math.PI / 2;
+          floor.position.set(x, 0.03, z);
+          floor.scale.set(rx, rz, 1);
+          floor.userData.own = true;
+          built.push(floor, heart);
+        }
+        built.push(cloud(me.role === "GM" ? "darknessGM" : "darkness", x, z, rx, rz, round));
+      } else built.push(mesh);
+    } else if (hd) {
+      built.push(cloud("smoke", x, z, rx, rz, zone.shapeType === "CIRCLE"));
     } else {
       const count = Math.min(60, Math.max(6, Math.round(rx * rz * 2.5)));
       const puffs = new THREE.InstancedMesh(puffGeometry, smokeMaterial, count);
@@ -456,6 +473,7 @@ async function syncZones() {
     }
   }
   zoneAreas = areas;
+  for (const old of zoneGroup.children) if (old.userData.own) old.geometry.dispose();
   zoneGroup.clear();
   if (built.length) zoneGroup.add(...built);
 }
@@ -882,8 +900,10 @@ function placeInstances() {
 }
 
 let stats = false;
+let drift = 0;
 function render(now) {
   frame = 0;
+  fxTime.value = now / 1000;
   const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016);
   last = now;
   const started = performance.now();
@@ -912,6 +932,8 @@ function render(now) {
   }
   if (active) requestRender();
   else last = 0;
+  // Drifting clouds redraw at about 30 frames a second, only while one is out.
+  if (hd && zoneAreas.length && !drift) drift = setTimeout(() => { drift = 0; requestRender(); }, 33);
 }
 
 // ---------- turning ----------
@@ -1401,7 +1423,7 @@ async function setSize(value) {
 function label() {
   $("grid").textContent = showGrid ? "Grid: on" : "Grid: off";
   $("mute").textContent = sound.muted ? "Sound: off" : "Sound: on";
-  $("quality").textContent = low ? "Quality: low" : "Quality: high";
+  $("quality").textContent = hd ? "Detail: high" : "Detail: low";
 }
 sound.muted = store.get("muted", false);
 $("size").value = store.get("size", "600x500");
@@ -1412,7 +1434,7 @@ $("grid").onclick = () => {
   if (showGrid && gridType !== "SQUARE") toast("The 3D view only draws square grids. This scene uses another grid type.");
 };
 $("mute").onclick = () => { sound.muted = !sound.muted; store.set("muted", sound.muted); label(); unlock(); };
-$("quality").onclick = () => { low = !low; store.set("low", low); label(); resize(); };
+$("quality").onclick = () => { hd = !hd; store.set("hd", hd); label(); resize(); sync(); };
 $("reset").onclick = () => resetView(true);
 $("statsButton").onclick = () => { stats = !stats; $("stats").hidden = !stats; requestRender(); };
 $("size").onchange = (e) => { store.set("size", e.target.value); setSize(e.target.value); };

@@ -59,3 +59,7 @@ Prop models are from the KayKit packs by Kay Lousberg (Dungeon Remastered, Furni
 ## Delete a token
 
 Right-click (or double-tap) a token and choose **Delete token**, then confirm. It removes it from the Owlbear map too. Players need Owlbear's permission to delete characters.
+
+## Detail: low or high
+
+The **Detail** button is saved per device. Low (the default) is best for tablets. High uses sharper minis and drifting smoke and darkness, and suits PCs.
