@@ -41,6 +41,11 @@
   #turn, #aim { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border-radius: 50%;
     background: #ffd45a; color: #1e2230; border: 2px solid #1e2230; font-size: 24px; touch-action: none; cursor: grab; z-index: 2; }
   #peek.on { background: #ffd45a; color: #1a1c28; }
+  #sculpt { position: absolute; left: 4px; right: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: center;
+    padding: 5px; background: #2a2f42ee; border: 1px solid #ffd45a; border-radius: 8px; z-index: 2; }
+  #sculpt .on, #terrain.on { background: #ffd45a; color: #1a1c28; }
+  #sculpt label { display: flex; align-items: center; gap: 4px; }
+  #sculpt input { width: 90px; }
 </style>
 </head>
 <body>
@@ -49,6 +54,7 @@
   <button id="token">+ Add token</button>
   <button id="spells">Spells</button>
   <button id="link">Link token</button>
+  <button id="terrain" hidden>Terrain</button>
   <button id="peek" hidden>Player view: off</button>
   <button id="reset">Reset view</button>
   <button id="grid">Grid</button>
@@ -71,6 +77,18 @@
     <header><input id="search" type="search" placeholder="Search props" aria-label="Search props"><button id="closePicker">Close</button></header>
     <div id="categories"></div>
     <div id="props"></div>
+  </div>
+  <div id="sculpt" hidden>
+    <button id="tool-raise" class="on">Raise</button>
+    <button id="tool-flat">Flatten</button>
+    <button id="tool-smooth">Smooth</button>
+    <select id="level" aria-label="Height"><option value="1">5 ft high</option><option value="2" selected>10 ft high</option><option value="3">15 ft high</option><option value="4">20 ft high</option><option value="6">30 ft high</option></select>
+    <select id="edge" aria-label="Edges"><option value="cliff">Cliff edge</option><option value="slope">Sloped edge</option></select>
+    <label>Brush <input id="brush" type="range" min="0.5" max="4" step="0.25" value="1.25"></label>
+    <button id="undo">Undo</button>
+    <button id="topView">Top view</button>
+    <button id="clearTerrain">Clear all</button>
+    <button id="done">Done</button>
   </div>
   <div id="distance" hidden></div>
   <div id="toast" hidden></div>

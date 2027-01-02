@@ -1,7 +1,7 @@
 {
   "name": "table-top-3d",
   "private": true,
-  "version": "0.21.0",
+  "version": "0.22.0",
   "type": "module",
   "scripts": {
     "build": "esbuild src/main.js --bundle --minify --format=esm --outfile=app.js && esbuild src/background.js --bundle --minify --format=esm --outfile=background.js"

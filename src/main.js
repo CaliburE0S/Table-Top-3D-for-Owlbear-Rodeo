@@ -6,6 +6,7 @@ import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobT
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { LINK_KEY, mySheets, readHealth } from "./link.js";
 import { loadMini } from "./minis.js";
+import { createTerrain, drape } from "./terrain.js";
 import { cloud, fxTime } from "./fx.js";
 import { sound, play, unlock } from "./sounds.js";
 
@@ -70,6 +71,12 @@ let mapId = null;
 let mapRect = null; // {x, z, w, h} in squares
 let mapMesh = null;
 let mapUrl = "";
+let sceneMeta = {};
+const terrain = createTerrain();
+const flatMap = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const skirt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: "#3d342b", side: THREE.DoubleSide }));
+scene.add(skirt);
+let mapPlace = null; // the map before rotation, for laying its picture over the ground
 const pieces = new Map();
 const boundsCache = new Map();
 
@@ -122,10 +129,26 @@ function gridStrips(width, y, color, opacity) {
   const { x, z, w, h } = mapRect;
   const x0 = x - w / 2, x1 = x + w / 2, z0 = z - h / 2, z1 = z + h / 2;
   const points = [];
-  const strip = (ax, az, bx, bz) => points.push(ax, y, az, ax, y, bz, bx, y, bz, ax, y, az, bx, y, bz, bx, y, az);
+  const pieces = terrain.flat ? 1 : terrain.size.res * 2;
+  // Edge lines hang a hair past the map, so read their height from just inside it.
+  const inside = (v, low, high) => Math.max(low + 0.001, Math.min(high - 0.001, v));
+  const up = (px, pz) => y + (terrain.flat ? 0 : terrain.at(inside(px, x0, x1), inside(pz, z0, z1)) + 0.015);
+  // A line from a to b with side offset (ox, oz), cut short enough to follow the ground.
+  const strip = (ax, az, bx, bz, ox, oz) => {
+    const n = terrain.flat ? 1 : Math.ceil(Math.hypot(bx - ax, bz - az) * pieces);
+    for (let k = 0; k < n; k++) {
+      const px = ax + ((bx - ax) * k) / n, pz = az + ((bz - az) * k) / n;
+      const qx = ax + ((bx - ax) * (k + 1)) / n, qz = az + ((bz - az) * (k + 1)) / n;
+      const p0 = [px - ox, up(px - ox, pz - oz), pz - oz], p1 = [px + ox, up(px + ox, pz + oz), pz + oz];
+      const q0 = [qx - ox, up(qx - ox, qz - oz), qz - oz], q1 = [qx + ox, up(qx + ox, qz + oz), qz + oz];
+      // Wound to face upwards whichever way the line runs.
+      if (ox) points.push(...p0, ...q0, ...p1, ...p1, ...q0, ...q1);
+      else points.push(...p0, ...p1, ...q0, ...p1, ...q1, ...q0);
+    }
+  };
   const r = width / 2;
-  for (let i = Math.ceil(x0 - 0.001); i <= x1 + 0.001; i++) strip(i - r, z0, i + r, z1);
-  for (let j = Math.ceil(z0 - 0.001); j <= z1 + 0.001; j++) strip(x0, j - r, x1, j + r);
+  for (let i = Math.ceil(x0 - 0.001); i <= x1 + 0.001; i++) strip(i, z0, i, z1, r, 0);
+  for (let j = Math.ceil(z0 - 0.001); j <= z1 + 0.001; j++) strip(x0, j, x1, j, 0, r);
   const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
   const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
   return new THREE.Mesh(geometry, material);
@@ -147,6 +170,8 @@ async function syncMap(item) {
   if (!item) {
     if (mapMesh) { scene.remove(mapMesh); mapMesh = null; }
     mapRect = null; mapUrl = "";
+    terrain.clear();
+    skirt.visible = false;
     buildGrid();
     return;
   }
@@ -155,14 +180,16 @@ async function syncMap(item) {
   const changed = !mapRect || ["x", "z", "w", "h"].some((k) => Math.abs(mapRect[k] - rect[k]) > 0.001);
   const fresh = item.image.url !== mapUrl;
   if (!mapMesh) {
-    mapMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#55584f" }));
+    mapMesh = new THREE.Mesh(flatMap, new THREE.MeshBasicMaterial({ color: "#55584f", polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
     scene.add(mapMesh);
   }
-  mapMesh.position.set(rect.x, 0, rect.z);
-  mapMesh.scale.set(rect.w, 1, rect.h);
-  mapMesh.rotation.y = yawOf(item);
+  const turned = Math.round((item.rotation || 0) / 90) % 2 !== 0;
+  mapPlace = { ...rect, yaw: yawOf(item) };
   mapRect = rect;
-  if (changed) buildGrid();
+  const reframed = terrain.frame({ x: rect.x, z: rect.z, w: turned ? rect.h : rect.w, h: turned ? rect.w : rect.h });
+  const loaded = !sculpt.stroking && terrain.load(sceneMeta[terrainKey()]);
+  if (reframed || loaded || changed) shapeGround();
+  else placeMap();
   if (fresh) {
     mapUrl = item.image.url;
     resetView(false);
@@ -175,6 +202,46 @@ async function syncMap(item) {
       requestRender();
     }).catch(() => toast("The map image could not be loaded into 3D."));
   }
+}
+
+const terrainKey = () => `${KEY.terrain}/${mapId}`;
+// Flat maps stay a simple rectangle; raised ones get a mesh that follows the ground.
+function placeMap() {
+  if (!mapMesh) return;
+  if (terrain.flat) {
+    mapMesh.position.set(mapPlace.x, 0, mapPlace.z);
+    mapMesh.scale.set(mapPlace.w, 1, mapPlace.h);
+    mapMesh.rotation.y = mapPlace.yaw;
+  } else {
+    mapMesh.position.set(0, 0, 0);
+    mapMesh.scale.set(1, 1, 1);
+    mapMesh.rotation.y = 0;
+  }
+}
+let groundVersion = 0;
+function shapeGround() {
+  if (!mapMesh) return;
+  if (mapMesh.geometry !== flatMap) mapMesh.geometry.dispose();
+  skirt.geometry.dispose();
+  skirt.visible = !terrain.flat;
+  if (terrain.flat) { mapMesh.geometry = flatMap; skirt.geometry = new THREE.BufferGeometry(); }
+  else ({ geometry: mapMesh.geometry, skirt: skirt.geometry } = drape(terrain, mapPlace, mapPlace.yaw));
+  if (mapMesh.material.vertexColors !== !terrain.flat) {
+    mapMesh.material.vertexColors = !terrain.flat;
+    mapMesh.material.needsUpdate = true;
+  }
+  placeMap();
+  buildGrid();
+  for (const sp of spells.all()) spells.place(sp);
+  groundVersion++;
+  requestRender();
+}
+
+// The ground under a piece: the highest point near its middle, so it never sinks in.
+function floorUnder(x, z, size) {
+  if (terrain.flat) return 0;
+  const r = Math.min(size, 3) * 0.22;
+  return Math.max(terrain.at(x, z), terrain.at(x - r, z), terrain.at(x + r, z), terrain.at(x, z - r), terrain.at(x, z + r));
 }
 
 function resetView(forget) {
@@ -438,7 +505,7 @@ function keepHeroVisible(p) {
 
 async function syncZones() {
   const zones = items.filter((i) => i.metadata[KEY.zone] && (i.visible || seesAll()));
-  const key = zones.map((z) => `${z.id}:${z.lastModified}:${z.metadata[KEY.zone]}`).join() + seesAll() + dpi + hd;
+  const key = zones.map((z) => `${z.id}:${z.lastModified}:${z.metadata[KEY.zone]}`).join() + seesAll() + dpi + hd + groundVersion;
   if (key === zoneKey) return;
   zoneKey = key;
   const built = [];
@@ -447,6 +514,7 @@ async function syncZones() {
     const b = await boundsOf(zone);
     areas.push({ zone, bounds: b });
     const x = b.center.x / dpi, z = b.center.y / dpi, rx = b.width / dpi / 2, rz = b.height / dpi / 2;
+    const first = built.length, lift = terrain.at(x, z);
     if (zone.metadata[KEY.zone] === "darkness") {
       const round = zone.shapeType === "CIRCLE";
       const mesh = new THREE.Mesh(round ? domeGeometry : new THREE.BoxGeometry(2, 1, 2).translate(0, 0.5, 0), seesAll() ? darkGM : darkPlayer);
@@ -483,6 +551,7 @@ async function syncZones() {
       }
       built.push(puffs);
     }
+    for (const o of built.slice(first)) o.position.y += lift;
   }
   zoneAreas = areas;
   for (const old of zoneGroup.children) if (old.userData.own) old.geometry.dispose();
@@ -491,7 +560,7 @@ async function syncZones() {
 }
 
 // ---------- spell templates ----------
-const spells = spellLayer(scene);
+const spells = spellLayer(scene, (x, z) => terrain.at(x, z));
 let chosen = null;   // id of the selected template
 let sliding = null;  // template being dragged or aimed
 
@@ -510,7 +579,7 @@ function markCaught() {
     if (p.type !== "standee" || veiled(p)) continue;
     const hitBy = spells.all().filter((sp) => covers(sp, p.x, p.z)).at(-1);
     if (!hitBy || n >= 128) continue;
-    dummy.position.set(p.x, 0.115, p.z);
+    dummy.position.set(p.x, (p.ground ?? 0) + 0.115, p.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(p.size);
     dummy.updateMatrix();
@@ -534,7 +603,7 @@ function updateAim() {
   handle.hidden = !sp || sp.shape === "sphere" || !canMove(sp.item, me) || !$("menu").hidden || !$("picker").hidden;
   if (handle.hidden) return;
   const a = THREE.MathUtils.degToRad(sp.rotation), r = reachOf(sp) + 0.55;
-  hit.set(sp.x + Math.cos(a) * r, 0.04, sp.z + Math.sin(a) * r).project(camera);
+  hit.set(sp.x + Math.cos(a) * r, terrain.at(sp.x, sp.z) + 0.04, sp.z + Math.sin(a) * r).project(camera);
   // Long lines can reach past the window, so keep the handle on screen.
   const within = (v, max) => Math.max(24, Math.min(max - 24, v));
   handle.style.left = `${within(((hit.x + 1) / 2) * view.clientWidth, view.clientWidth)}px`;
@@ -574,7 +643,7 @@ function sendSpell(sp) {
 function pressSpell(sp, event) {
   const movable = chosen === sp.id && event.button === 0 && canMove(sp.item, me);
   controls.enabled = !movable;
-  raycaster.ray.intersectPlane(ground, hit);
+  terrain.hit(raycaster.ray, hit);
   const dx = sp.x - hit.x, dz = sp.z - hit.z;
   const { clientX, clientY, button } = event;
   let moved = false, sent = 0;
@@ -585,7 +654,7 @@ function pressSpell(sp, event) {
     if (!movable) return;
     sliding = sp.id;
     aim(e);
-    if (!raycaster.ray.intersectPlane(ground, hit)) return;
+    if (!terrain.hit(raycaster.ray, hit)) return;
     sp.x = Math.round((hit.x + dx) * 2) / 2;
     sp.z = Math.round((hit.z + dz) * 2) / 2;
     spells.place(sp);
@@ -626,7 +695,7 @@ $("aim").addEventListener("pointerdown", (event) => {
   let sent = 0;
   const move = (e) => {
     aim(e);
-    if (!raycaster.ray.intersectPlane(ground, hit)) return;
+    if (!terrain.hit(raycaster.ray, hit)) return;
     sp.rotation = (Math.round(THREE.MathUtils.radToDeg(Math.atan2(hit.z - sp.z, hit.x - sp.x)) / 15) * 15 + 360) % 360;
     spells.place(sp);
     if (performance.now() - sent > 90) { sendSpell(sp); sent = performance.now(); }
@@ -707,7 +776,7 @@ function updateBars() {
   for (const p of pieces.values()) {
     const h = p.type === "standee" && health.get(p.item.metadata[LINK_KEY]?.id);
     if (!h || covered || veiled(p)) continue;
-    hit.set(p.x, p.size * 1.6, p.z).project(camera);
+    hit.set(p.x, (p.ground ?? 0) + p.size * 1.6, p.z).project(camera);
     if (hit.z > 1) continue;
     let bar = bars.get(p.id);
     if (!bar) {
@@ -869,13 +938,15 @@ function animate(dt, now) {
       squash = 1 - 0.1 * Math.exp(-p.wiggle * 14);
       if (p.wiggle > 0.5) p.wiggle = -1;
     }
-    const busy = p.heldBy || p.landing || p.wiggle >= 0 || Math.abs(p.tx - p.x) + Math.abs(p.tz - p.z) > 0.002
+    const floor = floorUnder(p.x, p.z, p.size);
+    p.ground = p.ground === undefined || Math.abs(floor - p.ground) < 0.003 ? floor : p.ground + (floor - p.ground) * ease;
+    const busy = p.ground !== floor || p.heldBy || p.landing || p.wiggle >= 0 || Math.abs(p.tx - p.x) + Math.abs(p.tz - p.z) > 0.002
       || p.lift > 0.002 || Math.abs(p.tiltX) + Math.abs(p.tiltZ) + Math.abs(p.tvx) + Math.abs(p.tvz) > 0.004;
     if (!busy) { p.x = p.tx; p.z = p.tz; p.lift = p.tiltX = p.tiltZ = p.tvx = p.tvz = 0; }
     else active = true;
     // Raise by however far the edge of the base would dip when tipped.
     const clearance = p.size * 0.5 * (Math.sin(Math.abs(p.tiltX)) + Math.sin(Math.abs(p.tiltZ + shake)));
-    p.holder.position.set(p.x, p.lift + clearance, p.z);
+    p.holder.position.set(p.x, p.ground + p.lift + clearance, p.z);
     p.holder.rotation.set(p.tiltX, 0, p.tiltZ + shake);
     p.holder.scale.set(1, squash, 1);
   }
@@ -902,7 +973,7 @@ function placeInstances() {
       keepHeroVisible(p);
       p.holder.visible = !veiled(p);
     }
-    dummy.position.set(p.x, 0.03, p.z);
+    dummy.position.set(p.x, (p.ground ?? 0) + 0.03, p.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(veiled(p) || p.flat && p.lift < 0.01 ? 0 : p.size * Math.max(0.5, 1 - p.lift * 0.35));
     dummy.updateMatrix();
@@ -986,11 +1057,11 @@ function updateTurner() {
   if (was !== show) requestRender();
   if (!show) return;
   const yaw = facing(p), r = reach(p);
-  marker.position.set(p.x, 0.04, p.z);
+  marker.position.set(p.x, (p.ground ?? 0) + 0.04, p.z);
   marker.rotation.y = yaw;
   ring.scale.setScalar(r);
   head.position.set(0, 0, r);
-  hit.set(p.x + Math.sin(yaw) * (r + 0.62), 0.04, p.z + Math.cos(yaw) * (r + 0.62)).project(camera);
+  hit.set(p.x + Math.sin(yaw) * (r + 0.62), (p.ground ?? 0) + 0.04, p.z + Math.cos(yaw) * (r + 0.62)).project(camera);
   handle.style.left = `${((hit.x + 1) / 2) * view.clientWidth}px`;
   handle.style.top = `${((1 - hit.y) / 2) * view.clientHeight}px`;
 }
@@ -1032,7 +1103,7 @@ $("turn").addEventListener("pointermove", (event) => {
   const p = turning && pieces.get(turning.id);
   if (!p) return;
   aim(event);
-  if (!raycaster.ray.intersectPlane(ground, hit)) return;
+  if (!terrain.hit(raycaster.ray, hit)) return;
   const yaw = Math.atan2(hit.x - p.x, hit.z - p.z);
   turning.deg = ((Math.round(-THREE.MathUtils.radToDeg(yaw) / 15) * 15) + 360) % 360;
   p.turn = -THREE.MathUtils.degToRad(turning.deg);
@@ -1057,7 +1128,6 @@ for (const type of ["pointerup", "pointercancel"]) {
 const raycaster = new THREE.Raycaster();
 raycaster.layers.enable(1);
 const pointer = new THREE.Vector2();
-const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const hit = new THREE.Vector3();
 let drag = null;
 let lastTap = { id: null, time: 0 };
@@ -1083,6 +1153,7 @@ view.addEventListener("pointerdown", (event) => {
   unlock();
   if (event.target !== renderer.domElement) return; // menu and message buttons
   hideMenu();
+  if (sculpt.on) return sculptDown(event);
   if (!event.isPrimary) { if (drag && !drag.moving) drag = null; return; }
   const piece = pick(event);
   if (linking && piece?.type === "standee") return linkTo(piece, linking);
@@ -1099,7 +1170,7 @@ view.addEventListener("pointerdown", (event) => {
   }
   if (chosen) choose(null);
   controls.enabled = !!piece.item.locked;
-  raycaster.ray.intersectPlane(ground, hit);
+  terrain.hit(raycaster.ray, hit);
   drag = {
     piece, button: event.button, startX: event.clientX, startY: event.clientY, moving: false,
     dx: piece.x - hit.x, dz: piece.z - hit.z, sent: 0, fromX: piece.x, fromZ: piece.z, spaces: null,
@@ -1119,7 +1190,7 @@ window.addEventListener("pointermove", (event) => {
     send(piece, "start");
   }
   aim(event);
-  if (!raycaster.ray.intersectPlane(ground, hit)) return;
+  if (!terrain.hit(raycaster.ray, hit)) return;
   piece.tx = hit.x + drag.dx;
   piece.tz = hit.z + drag.dz;
   drag.lastX = event.clientX;
@@ -1175,7 +1246,9 @@ function updateLabel() {
   if (label.hidden) return;
   const each = gridScale?.parsed;
   const extra = each?.unit ? ` · ${Math.round(drag.spaces * each.multiplier * 100) / 100} ${each.unit}` : "";
-  label.textContent = `${drag.spaces} ${drag.spaces === 1 ? "space" : "spaces"}${extra}`;
+  const climb = Math.round((floorUnder(drag.piece.tx, drag.piece.tz, drag.piece.size) - floorUnder(drag.fromX, drag.fromZ, drag.piece.size)) * (each?.multiplier ?? 5));
+  const height = climb ? ` · ${climb > 0 ? "up" : "down"} ${Math.abs(climb)} ${each?.unit || "ft"}` : "";
+  label.textContent = `${drag.spaces} ${drag.spaces === 1 ? "space" : "spaces"}${extra}${height}`;
   const r = view.getBoundingClientRect();
   label.style.left = `${drag.lastX - r.left}px`;
   label.style.top = `${drag.lastY - r.top - 48}px`;
@@ -1368,7 +1441,7 @@ function tapGround(event, button) {
   if (button !== 2 && !double) return;
   aim(event);
   const spot = new THREE.Vector3();
-  if (!raycaster.ray.intersectPlane(ground, spot) || !onMap({ x: spot.x * dpi, y: spot.z * dpi }, 0)) return;
+  if (!terrain.hit(raycaster.ray, spot) || !onMap({ x: spot.x * dpi, y: spot.z * dpi }, 0)) return;
   const entries = [["Add token", () => { placeAt = spot; tokenMenu(event); }]];
   if (me.role === "GM") entries.push(["Add prop", () => { placeAt = spot; $("picker").hidden = false; }]);
   openMenu([...entries, ...zoneEntries(spot.x, spot.z, true)], event);
@@ -1432,6 +1505,113 @@ $("add").onclick = () => { hideMenu(); select(null); placeAt = null; $("picker")
 $("closePicker").onclick = () => { $("picker").hidden = true; };
 $("search").oninput = () => fillPicker();
 
+// ---------- terrain painting (GM) ----------
+const sculpt = { on: false, stroking: false, tool: "raise", undo: [], last: 0 };
+const brush = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#ffd45a", depthTest: false, transparent: true }));
+brush.visible = false;
+brush.renderOrder = 30;
+brush.frustumCulled = false;
+scene.add(brush);
+const orbit = { mouse: { ...controls.mouseButtons }, touch: { ...controls.touches } };
+
+function sculptMode(on) {
+  if (on === sculpt.on) return;
+  if (on && !mapRect) return toast("Send a map to 3D first.");
+  sculpt.on = on;
+  $("sculpt").hidden = !on;
+  $("terrain").classList.toggle("on", on);
+  // While painting, the left button and a single finger belong to the brush.
+  controls.mouseButtons = on ? { LEFT: -1, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE } : { ...orbit.mouse };
+  controls.touches = on ? { ONE: -1, TWO: THREE.TOUCH.DOLLY_ROTATE } : { ...orbit.touch };
+  controls.enabled = true;
+  if (on) { select(null); choose(null); $("picker").hidden = true; }
+  else { brush.visible = false; sculpt.undo.length = 0; }
+  requestRender();
+}
+
+function showBrush(x, z) {
+  const radius = Number($("brush").value);
+  brush.geometry.setFromPoints(Array.from({ length: 64 }, (_, i) => {
+    const a = (i / 64) * Math.PI * 2, px = x + Math.cos(a) * radius, pz = z + Math.sin(a) * radius;
+    return new THREE.Vector3(px, terrain.at(px, pz) + 0.06, pz);
+  }));
+  brush.visible = true;
+  requestRender();
+}
+
+function dab(event) {
+  aim(event);
+  if (!terrain.hit(raycaster.ray, hit)) return;
+  const { x, z } = hit;
+  const target = sculpt.tool === "raise" ? Number($("level").value) : sculpt.tool === "flat" ? 0 : null;
+  terrain.paint(x, z, Number($("brush").value), target, $("edge").value === "slope");
+  shapeGround();
+  showBrush(x, z);
+}
+
+function sculptDown(event) {
+  if (!event.isPrimary) return sculptStop(true); // a second finger means the camera
+  if (event.button !== 0 || !mapRect) return;
+  sculpt.stroking = true;
+  terrain.begin();
+  dab(event);
+}
+
+function sculptStop(cancel) {
+  if (!sculpt.stroking) return;
+  sculpt.stroking = false;
+  const before = terrain.end();
+  if (cancel) { terrain.restore(before); return shapeGround(); }
+  sculpt.undo.push(before);
+  if (sculpt.undo.length > 20) sculpt.undo.shift();
+  saveTerrain();
+}
+
+function saveTerrain() {
+  const value = terrain.save();
+  sceneMeta = { ...sceneMeta, [terrainKey()]: value };
+  shapeGround();
+  OBR.scene.setMetadata({ [terrainKey()]: value }).catch(() => toast("Owlbear couldn't save the terrain."));
+}
+
+window.addEventListener("pointermove", (event) => {
+  if (!sculpt.on || !event.isPrimary) return;
+  if (sculpt.stroking) {
+    if (performance.now() - sculpt.last < 30) return;
+    sculpt.last = performance.now();
+    return dab(event);
+  }
+  if (event.target !== renderer.domElement) return;
+  aim(event);
+  if (terrain.hit(raycaster.ray, hit)) showBrush(hit.x, hit.z);
+});
+window.addEventListener("pointerup", (event) => { if (event.isPrimary) sculptStop(false); });
+window.addEventListener("pointercancel", () => sculptStop(true));
+
+$("terrain").onclick = () => { hideMenu(); sculptMode(!sculpt.on); };
+for (const tool of ["raise", "flat", "smooth"]) {
+  $(`tool-${tool}`).onclick = () => {
+    sculpt.tool = tool;
+    for (const other of ["raise", "flat", "smooth"]) $(`tool-${other}`).classList.toggle("on", other === tool);
+  };
+}
+$("undo").onclick = () => {
+  const previous = sculpt.undo.pop();
+  if (!previous) return toast("Nothing to undo.");
+  terrain.restore(previous);
+  saveTerrain();
+};
+$("clearTerrain").onclick = (event) => openMenu([
+  ["Yes, flatten the whole map", () => { sculpt.undo.push((terrain.begin(), terrain.end())); terrain.clear(); saveTerrain(); }],
+  ["Cancel", () => {}],
+], event);
+$("topView").onclick = () => {
+  const d = camera.position.distanceTo(controls.target);
+  camera.position.set(controls.target.x, controls.target.y + d, controls.target.z + d * 0.01);
+  controls.update();
+};
+$("done").onclick = () => sculptMode(false);
+
 // ---------- toolbar ----------
 let toastTimer = 0;
 function toast(text) {
@@ -1486,10 +1666,11 @@ async function openScene(ready) {
   [dpi, gridType, gridScale] = await Promise.all([grid.getDpi(), grid.getType(), grid.getScale()]);
   unsubscribe = [
     OBR.scene.items.onChange((next) => { items = next; sync(); }),
-    OBR.scene.onMetadataChange((meta) => { mapId = meta[KEY.map] ?? null; sync(); }),
+    OBR.scene.onMetadataChange((meta) => { sceneMeta = meta; mapId = meta[KEY.map] ?? null; sync(); }),
     grid.onChange((g) => { dpi = g.dpi; gridType = g.type; boundsCache.clear(); zoneKey = ""; buildGrid(); grid.getScale().then((s) => { gridScale = s; }); sync(); }),
   ];
   const [meta, current] = await Promise.all([OBR.scene.getMetadata(), OBR.scene.items.getItems()]);
+  sceneMeta = meta;
   mapId = meta[KEY.map] ?? null;
   items = current;
   sync();
@@ -1500,7 +1681,7 @@ OBR.onReady(async () => {
   [me.role, me.permissions, me.playerId, me.connectionId] = await Promise.all([
     OBR.player.getRole(), OBR.room.getPermissions(), OBR.player.getId(), OBR.player.getConnectionId(),
   ]);
-  const showRole = () => { $("add").hidden = $("peek").hidden = me.role !== "GM"; if (me.role !== "GM") peek = false; if (me.role !== "GM") $("picker").hidden = true; };
+  const showRole = () => { $("add").hidden = $("peek").hidden = $("terrain").hidden = me.role !== "GM"; if (me.role !== "GM") sculptMode(false); if (me.role !== "GM") peek = false; if (me.role !== "GM") $("picker").hidden = true; };
   showRole();
   OBR.player.onChange((player) => {
     if (player.role !== me.role) { me.role = player.role; showRole(); zoneKey = ""; sync(); }

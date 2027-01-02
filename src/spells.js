@@ -48,7 +48,7 @@ export function resizeDraft(draft, shape, size, dpi) {
   else draft.points = outline(shape, size).map(([x, y]) => ({ x: x * dpi, y: y * dpi }));
 }
 
-export function spellLayer(scene) {
+export function spellLayer(scene, heightAt = () => 0) {
   const spells = new Map();
   const group = new THREE.Group();
   scene.add(group);
@@ -78,7 +78,10 @@ export function spellLayer(scene) {
   }
 
   function place(spell) {
-    spell.mesh.position.set(spell.x, 0.035, spell.z);
+    // On raised ground the area draws over the hills, not inside them.
+    const y = heightAt(spell.x, spell.z);
+    spell.mesh.position.set(spell.x, y + 0.035, spell.z);
+    spell.mesh.traverse((o) => { if (o.material) o.material.depthTest = !y; });
     spell.mesh.rotation.y = -rad(spell.rotation);
     spell.mesh.scale.set(spell.scale, 1, spell.scale);
   }

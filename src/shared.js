@@ -2,6 +2,7 @@
 export const NS = "com.tabletop3d";
 export const KEY = {
   map: `${NS}/map`,      // scene: id of the map shown in 3D
+  terrain: `${NS}/terrain`, // scene, per map: raised ground
   prop: `${NS}/prop`,    // item: id from props/catalog.json
   mini: `${NS}/mini`,    // item: a name in MINIS, or "none"; absent = match by token name
   face: `${NS}/face`,    // item: extra turn of a mini in degrees, so the flat token art stays put

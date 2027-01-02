@@ -75,3 +75,9 @@ Right-click (or double-tap) an empty square and choose **Add token** or **Add pr
 ## Enemies by default
 
 Monster and patrolman tokens are marked as enemies as soon as they appear (added or named). Mercenaries are not. **Unmark enemy** sticks.
+
+## Terrain (GM)
+
+Press **Terrain**, then drag on the map to raise ridges; the map picture drapes over the shape and tokens stand on top.
+**Raise** paints to the chosen height, **Flatten** paints back to ground level, **Smooth** softens. While painting, right-drag (or two fingers) turns the camera.
+Terrain is saved with the Owlbear scene, per map, and does not use room metadata. It does not change Owlbear's movement distance.
