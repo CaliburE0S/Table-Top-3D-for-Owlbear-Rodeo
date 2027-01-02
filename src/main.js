@@ -736,7 +736,7 @@ const portrait = (id) => new URL(`./tokens/${id}.png`, import.meta.url).href;
 async function addToken(id) {
   if (!mapRect) return toast("Send a map to 3D first.");
   const span = FOOTPRINT[id] ?? 1;
-  let [x, z] = snap(controls.target.x, controls.target.z, span, span);
+  let [x, z] = snap((placeAt ?? controls.target).x, (placeAt ?? controls.target).z, span, span);
   const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < (p.size + span) * 0.45);
   const offsets = [];
   for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) offsets.push([i, j]);
@@ -753,11 +753,15 @@ async function addToken(id) {
   await OBR.scene.items.addItems([item]).catch(() => toast("Owlbear didn't allow that. Your GM can let players add characters."));
 }
 
+// Where the next piece goes: a spot picked on the board, else the middle of the view.
+let placeAt = null;
+const tokenMenu = (event) => openMenu(minisFor(me.role).map((id) => [MINIS[id], () => addToken(id), portrait(id)]), event);
 $("token").onclick = (event) => {
   if (!$("menu").hidden) return hideMenu();
   $("picker").hidden = true;
   select(null);
-  openMenu(minisFor(me.role).map((id) => [MINIS[id], () => addToken(id), portrait(id)]), event);
+  placeAt = null;
+  tokenMenu(event);
 };
 
 // ---------- scene sync ----------
@@ -1365,8 +1369,9 @@ function tapGround(event, button) {
   aim(event);
   const spot = new THREE.Vector3();
   if (!raycaster.ray.intersectPlane(ground, spot) || !onMap({ x: spot.x * dpi, y: spot.z * dpi }, 0)) return;
-  const entries = zoneEntries(spot.x, spot.z, true);
-  if (entries.length) openMenu(entries, event);
+  const entries = [["Add token", () => { placeAt = spot; tokenMenu(event); }]];
+  if (me.role === "GM") entries.push(["Add prop", () => { placeAt = spot; $("picker").hidden = false; }]);
+  openMenu([...entries, ...zoneEntries(spot.x, spot.z, true)], event);
 }
 
 // ---------- add props (GM) ----------
@@ -1374,7 +1379,7 @@ const FILL = { "Walls and doors": "#8e8a82", Graveyard: "#8e8a82", "Floors and s
 async function addProp(type) {
   if (!mapRect) return toast("Send a map to 3D first.");
   const def = PROPS[type];
-  let [x, z] = snap(controls.target.x, controls.target.z, def.w, def.h, def.fine);
+  let [x, z] = snap((placeAt ?? controls.target).x, (placeAt ?? controls.target).z, def.w, def.h, def.fine);
   // Take the nearest free spot on the map. Floors go where you are looking.
   const taken = (ax, az) => [...pieces.values()].some((p) => !p.flat && Math.hypot(p.tx - ax, p.tz - az) < Math.max(0.4, (p.size + Math.max(def.w, def.h)) * 0.5));
   const offsets = [];
@@ -1423,7 +1428,7 @@ function buildPicker() {
   }));
   fillPicker();
 }
-$("add").onclick = () => { hideMenu(); select(null); $("picker").hidden = !$("picker").hidden; };
+$("add").onclick = () => { hideMenu(); select(null); placeAt = null; $("picker").hidden = !$("picker").hidden; };
 $("closePicker").onclick = () => { $("picker").hidden = true; };
 $("search").oninput = () => fillPicker();
 

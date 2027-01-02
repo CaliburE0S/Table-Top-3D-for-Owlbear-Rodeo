@@ -67,3 +67,7 @@ The **Detail** button is saved per device. Low (the default) is best for tablets
 ## Player view (GM)
 
 **Player view** shows the board as players see it: hidden tokens disappear, darkness turns solid and enemy base colors are removed. Your own controls and camera stay the same.
+
+## Add from the board
+
+Right-click (or double-tap) an empty square and choose **Add token** or **Add prop** (GM) to place it there.
