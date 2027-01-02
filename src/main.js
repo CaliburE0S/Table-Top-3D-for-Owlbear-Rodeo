@@ -38,6 +38,9 @@ controls.minDistance = 3;
 controls.screenSpacePanning = false;
 
 let hd = store.get("hd", false);
+// The GM can preview the board as players see it. This changes what's drawn, not what the GM may do.
+let peek = false;
+const seesAll = () => me.role === "GM" && !peek;
 function resize() {
   const w = view.clientWidth || 1;
   const h = view.clientHeight || 1;
@@ -279,7 +282,7 @@ function styleStandee(piece, item) {
   const width = piece.size * 0.95; // never wider than the base
   const height = width / (w / h || 1);
   piece.base.scale.set(piece.size, 1, piece.size);
-  piece.base.material = me.role === "GM" && item.metadata[KEY.enemy] ? baseMaterials.enemy : baseMaterials.hero;
+  piece.base.material = seesAll() && item.metadata[KEY.enemy] ? baseMaterials.enemy : baseMaterials.hero;
   const squash = piece.pose === "crouch" ? 0.62 : 1;
   piece.card.scale.set(width, height * squash, 1);
   const prone = piece.pose === "prone";
@@ -355,7 +358,7 @@ async function syncPieces() {
     const prop = item.metadata[KEY.prop];
     const standee = !prop && item.type === "IMAGE" && PIECE_LAYERS.includes(item.layer);
     if (!(prop && PROPS[prop]) && !standee) continue;
-    if (!item.visible && me.role !== "GM") continue; // hidden stays hidden
+    if (!item.visible && !seesAll()) continue; // hidden stays hidden
     const bounds = await boundsOf(item);
     if (!onMap(bounds.center)) continue;
     seen.add(item.id);
@@ -425,8 +428,8 @@ function keepHeroVisible(p) {
 }
 
 async function syncZones() {
-  const zones = items.filter((i) => i.metadata[KEY.zone] && (i.visible || me.role === "GM"));
-  const key = zones.map((z) => `${z.id}:${z.lastModified}:${z.metadata[KEY.zone]}`).join() + me.role + dpi + hd;
+  const zones = items.filter((i) => i.metadata[KEY.zone] && (i.visible || seesAll()));
+  const key = zones.map((z) => `${z.id}:${z.lastModified}:${z.metadata[KEY.zone]}`).join() + seesAll() + dpi + hd;
   if (key === zoneKey) return;
   zoneKey = key;
   const built = [];
@@ -437,12 +440,12 @@ async function syncZones() {
     const x = b.center.x / dpi, z = b.center.y / dpi, rx = b.width / dpi / 2, rz = b.height / dpi / 2;
     if (zone.metadata[KEY.zone] === "darkness") {
       const round = zone.shapeType === "CIRCLE";
-      const mesh = new THREE.Mesh(round ? domeGeometry : new THREE.BoxGeometry(2, 1, 2).translate(0, 0.5, 0), me.role === "GM" ? darkGM : darkPlayer);
+      const mesh = new THREE.Mesh(round ? domeGeometry : new THREE.BoxGeometry(2, 1, 2).translate(0, 0.5, 0), seesAll() ? darkGM : darkPlayer);
       mesh.position.set(x, 0, z);
       mesh.scale.set(rx, 2, rz);
       if (hd) {
         // For players: a blacked-out floor and a rounded heart under the churning edge.
-        if (me.role !== "GM") {
+        if (!seesAll()) {
           const heart = new THREE.Mesh(domeGeometry, darkPlayer);
           heart.position.set(x, 0, z);
           heart.scale.set(rx * 0.72, 1.35, rz * 0.72);
@@ -453,7 +456,7 @@ async function syncZones() {
           floor.userData.own = true;
           built.push(floor, heart);
         }
-        built.push(cloud(me.role === "GM" ? "darknessGM" : "darkness", x, z, rx, rz, round));
+        built.push(cloud(seesAll() ? "darknessGM" : "darkness", x, z, rx, rz, round));
       } else built.push(mesh);
     } else if (hd) {
       built.push(cloud("smoke", x, z, rx, rz, zone.shapeType === "CIRCLE"));
@@ -757,11 +760,11 @@ async function sync() {
   try {
     do {
       syncAgain = false;
-      const map = items.find((i) => i.id === mapId && i.type === "IMAGE" && (i.visible || me.role === "GM"));
+      const map = items.find((i) => i.id === mapId && i.type === "IMAGE" && (i.visible || seesAll()));
       await syncMap(map);
       await syncPieces();
       await syncZones();
-      spells.sync(map ? items.filter((i) => i.visible || me.role === "GM") : [], dpi);
+      spells.sync(map ? items.filter((i) => i.visible || seesAll()) : [], dpi);
       if (chosen && sliding === null && !spells.get(chosen) && !items.some((i) => i.id === chosen)) chosen = null;
       showEmptyState(map);
     } while (syncAgain);
@@ -1435,6 +1438,12 @@ $("grid").onclick = () => {
 };
 $("mute").onclick = () => { sound.muted = !sound.muted; store.set("muted", sound.muted); label(); unlock(); };
 $("quality").onclick = () => { hd = !hd; store.set("hd", hd); label(); resize(); sync(); };
+$("peek").onclick = () => {
+  peek = !peek;
+  $("peek").textContent = peek ? "Player view: on" : "Player view: off";
+  $("peek").classList.toggle("on", peek);
+  sync();
+};
 $("reset").onclick = () => resetView(true);
 $("statsButton").onclick = () => { stats = !stats; $("stats").hidden = !stats; requestRender(); };
 $("size").onchange = (e) => { store.set("size", e.target.value); setSize(e.target.value); };
@@ -1468,7 +1477,7 @@ OBR.onReady(async () => {
   [me.role, me.permissions, me.playerId, me.connectionId] = await Promise.all([
     OBR.player.getRole(), OBR.room.getPermissions(), OBR.player.getId(), OBR.player.getConnectionId(),
   ]);
-  const showRole = () => { $("add").hidden = me.role !== "GM"; if (me.role !== "GM") $("picker").hidden = true; };
+  const showRole = () => { $("add").hidden = $("peek").hidden = me.role !== "GM"; if (me.role !== "GM") peek = false; if (me.role !== "GM") $("picker").hidden = true; };
   showRole();
   OBR.player.onChange((player) => {
     if (player.role !== me.role) { me.role = player.role; showRole(); zoneKey = ""; sync(); }

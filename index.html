@@ -40,6 +40,7 @@
   #props img { width: 72px; height: 72px; }
   #turn, #aim { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border-radius: 50%;
     background: #ffd45a; color: #1e2230; border: 2px solid #1e2230; font-size: 24px; touch-action: none; cursor: grab; z-index: 2; }
+  #peek.on { background: #ffd45a; color: #1a1c28; }
 </style>
 </head>
 <body>
@@ -48,6 +49,7 @@
   <button id="token">+ Add token</button>
   <button id="spells">Spells</button>
   <button id="link">Link token</button>
+  <button id="peek" hidden>Player view: off</button>
   <button id="reset">Reset view</button>
   <button id="grid">Grid</button>
   <button id="mute">Sound</button>
