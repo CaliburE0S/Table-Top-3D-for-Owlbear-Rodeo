@@ -84,4 +84,4 @@ Terrain is saved with the Owlbear scene, per map, and does not use room metadata
 
 ## Bodies
 
-Two dead soldiers (fallen and sitting) are in **+ Add prop**, under **Bodies**.
+Three dead soldiers (fallen, on his back, and sitting) are in **+ Add prop**, under **Bodies**.
