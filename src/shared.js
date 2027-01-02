@@ -21,6 +21,13 @@ const NPCS = {
   goblin_brawler: ["Goblin brawler", "goblin brawler"],
   goblin_scimitar: ["Goblin scimitar", "goblin scimitar", "goblin"],
   bugbear: ["Bugbear", "bugbear"],
+  gnoll_boss: ["Gnoll boss", "gnoll boss"],
+  gnoll_brute: ["Gnoll brute", "gnoll brute"],
+  gnoll_javelin: ["Gnoll javelin thrower", "gnoll javelin"],
+  gnoll: ["Gnoll", "gnoll"],
+  patrol_axe: ["Patrolman axe", "patrolman axe", "patrolman verbobonc axe"],
+  patrol_elf: ["Patrolman elf", "patrolman elf", "patrolman verbobonc elf", "elf patrolman"],
+  patrol_mace: ["Patrolman mace", "patrolman mace", "patrolman verbobonc mace", "patrolman", "patrollman"],
   cultist_caster: ["Cultist spellcaster", "cultist spellcaster", "cultist caster", "cult spellcaster"],
   cultist_warrior: ["Cultist warrior", "cultist warrior", "cultist"],
   arenea: ["Arenea", "arenea", "aranea"],
@@ -34,7 +41,7 @@ export const ONE_POSE = new Set(Object.keys(NPCS));
 // Players pick from the party only; the GM gets everyone.
 export const minisFor = (role) => Object.keys(MINIS).filter((id) => role === "GM" || id in PARTY);
 // NPCs that fight against the party. A new token of one is marked as an enemy.
-export const isFoe = (id) => id in NPCS && !id.startsWith("mercenary");
+export const isFoe = (id) => id in NPCS && !/^(mercenary|patrol)/.test(id);
 // Squares a new token covers along each side (1 if not listed).
 export const FOOTPRINT = { ogre: 2 };
 export const MINIS = { ...PARTY, ...Object.fromEntries(Object.entries(NPCS).map(([id, [label]]) => [id, label])) };
@@ -44,6 +51,7 @@ export const MINI_SCALE = {
   talu: 1.15, // giantborn
   goblin_scimitar: 0.85, goblin_archer: 0.72, goblin_brawler: 0.8, // heads about 2/3 of the party's (raised weapons count in the height)
   bugbear: 1.25, mercenary_2: 1.08, // his spear stands above his head
+  gnoll: 1.15, gnoll_javelin: 1.25, gnoll_brute: 1.35, gnoll_boss: 1.5, // his spear tip counts toward height
   arenea: 0.33, // a third of a person's height, which just fills one square
 };
 
