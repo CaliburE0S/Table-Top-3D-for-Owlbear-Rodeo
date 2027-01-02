@@ -81,3 +81,7 @@ Monster and patrolman tokens are marked as enemies as soon as they appear (added
 Press **Terrain**, then drag on the map to raise ridges; the map picture drapes over the shape and tokens stand on top.
 **Raise** paints to the chosen height, **Flatten** paints back to ground level, **Smooth** softens. While painting, right-drag (or two fingers) turns the camera.
 Terrain is saved with the Owlbear scene, per map, and does not use room metadata. It does not change Owlbear's movement distance.
+
+## Bodies
+
+Two dead soldiers (fallen and sitting) are in **+ Add prop**, under **Bodies**.
