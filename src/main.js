@@ -1,7 +1,7 @@
 import OBR, { buildShape, buildImage } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, minisFor, isFoe, FOOTPRINT, ZONES, SPELLS, miniFor, canMove, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, minisFor, isFoe, FOOTPRINT, ZONES, SPELLS, miniFor, canMove, canDelete, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { LINK_KEY, mySheets, readHealth } from "./link.js";
@@ -1244,6 +1244,13 @@ function showMenu(piece, event) {
     if (me.role === "GM") entries.push(["Remove", () => OBR.scene.items.deleteItems([piece.id])]);
   }
   entries.push(...zoneEntries(piece.x, piece.z, !!piece.flat));
+  if (piece.type === "standee" && canDelete(piece.item, me)) {
+    // Ask a second time so a stray tap can't remove a token.
+    entries.push(["Delete token", () => openMenu([
+      [`Yes, delete ${piece.item.name || "this token"}`, () => OBR.scene.items.deleteItems([piece.id]).catch(() => toast("Owlbear didn't allow that."))],
+      ["Cancel", () => {}],
+    ], event)]);
+  }
   if (entries.length) openMenu(entries, event);
 }
 function openMenu(entries, event) {

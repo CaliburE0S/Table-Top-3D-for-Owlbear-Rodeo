@@ -86,6 +86,13 @@ export function canMove(item, { role, permissions, playerId }) {
   return true;
 }
 
+export function canDelete(item, { role, permissions, playerId }) {
+  if (item.locked) return false;
+  if (role === "GM") return true;
+  if (!permissions.includes(`${item.layer}_DELETE`)) return false;
+  return !(item.layer === "CHARACTER" && permissions.includes("CHARACTER_OWNER_ONLY")) || item.createdUserId === playerId;
+}
+
 export function insideZone(point, zone, bounds) {
   const rx = bounds.width / 2;
   const ry = bounds.height / 2;

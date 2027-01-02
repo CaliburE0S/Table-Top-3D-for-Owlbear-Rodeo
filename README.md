@@ -55,3 +55,7 @@ Tap a mini or prop once to show its arrow, then drag the round handle to turn it
 ## Credits
 
 Prop models are from the KayKit packs by Kay Lousberg (Dungeon Remastered, Furniture Bits, Halloween Bits, Restaurant Bits), released as CC0.
+
+## Delete a token
+
+Right-click (or double-tap) a token and choose **Delete token**, then confirm. It removes it from the Owlbear map too. Players need Owlbear's permission to delete characters.
