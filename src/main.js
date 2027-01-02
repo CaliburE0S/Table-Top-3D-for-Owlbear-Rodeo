@@ -1,7 +1,7 @@
 import OBR, { buildShape, buildImage } from "@owlbear-rodeo/sdk";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, minisFor, isFoe, FOOTPRINT, ZONES, SPELLS, miniFor, canMove, canDelete, snap, insideZone } from "./shared.js";
+import { KEY, CHANNEL, PIECE_LAYERS, MINIS, MINI_SCALE, ONE_POSE, minisFor, isFoe, FOOTPRINT, ZONES, SPELLS, miniFor, autoHideStep, canMove, canDelete, snap, insideZone } from "./shared.js";
 import { PROPS, catalog, loadCatalog, thumbUrl, materialFor, loadGeometry, blobTexture } from "./models.js";
 import { spellLayer, buildTemplate, resizeDraft, covers, reachOf } from "./spells.js";
 import { LINK_KEY, mySheets, readHealth } from "./link.js";
@@ -414,6 +414,15 @@ const darkGM = new THREE.MeshBasicMaterial({ color: "#050508", transparent: true
 let zoneKey = "";
 let zoneAreas = [];
 
+const inZone = (x, z) => zoneAreas.some((a) => insideZone({ x: x * dpi, y: z * dpi }, a.zone, a.bounds));
+
+// Players never watch an enemy move about inside smoke or darkness, including
+// while it's still being dragged, before Owlbear has hidden it.
+function veiled(p) {
+  return !seesAll() && p.type === "standee" && !!p.item.metadata[KEY.enemy]
+    && p.item.metadata[KEY.auto] !== "revealed" && (inZone(p.x, p.z) || inZone(p.tx, p.tz));
+}
+
 function keepHeroVisible(p) {
   const covered = !p.item.metadata[KEY.enemy] && p.item.layer === "CHARACTER"
     && zoneAreas.some((a) => insideZone({ x: p.x * dpi, y: p.z * dpi }, a.zone, a.bounds));
@@ -498,7 +507,7 @@ const ringColor = new THREE.Color();
 function markCaught() {
   let n = 0;
   for (const p of pieces.values()) {
-    if (p.type !== "standee") continue;
+    if (p.type !== "standee" || veiled(p)) continue;
     const hitBy = spells.all().filter((sp) => covers(sp, p.x, p.z)).at(-1);
     if (!hitBy || n >= 128) continue;
     dummy.position.set(p.x, 0.115, p.z);
@@ -697,7 +706,7 @@ function updateBars() {
   const seen = new Set();
   for (const p of pieces.values()) {
     const h = p.type === "standee" && health.get(p.item.metadata[LINK_KEY]?.id);
-    if (!h || covered) continue;
+    if (!h || covered || veiled(p)) continue;
     hit.set(p.x, p.size * 1.6, p.z).project(camera);
     if (hit.z > 1) continue;
     let bar = bars.get(p.id);
@@ -847,7 +856,7 @@ function animate(dt, now) {
     if (p.landing && !p.heldBy && p.lift < 0.04 && Math.hypot(p.tx - p.x, p.tz - p.z) < 0.08) {
       p.landing = false;
       p.wiggle = 0;
-      play(PROPS[p.type]?.sound ?? "wood");
+      if (!veiled(p)) play(PROPS[p.type]?.sound ?? "wood");
     }
     let shake = 0, squash = 1;
     if (p.wiggle >= 0) {
@@ -887,10 +896,11 @@ function placeInstances() {
       // Flat art turns to face the camera; a mini keeps its own facing.
       p.body.rotation.y = p.mini ? facing(p) : Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
       keepHeroVisible(p);
+      p.holder.visible = !veiled(p);
     }
     dummy.position.set(p.x, 0.03, p.z);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(p.flat && p.lift < 0.01 ? 0 : p.size * Math.max(0.5, 1 - p.lift * 0.35));
+    dummy.scale.setScalar(veiled(p) || p.flat && p.lift < 0.01 ? 0 : p.size * Math.max(0.5, 1 - p.lift * 0.35));
     dummy.updateMatrix();
     shadows.setMatrixAt(s++, dummy.matrix);
   }
@@ -1188,7 +1198,15 @@ async function endDrag(cancelled) {
   if (cancelled || (!dx && !dy) || !pieces.has(piece.id)) return;
   try {
     await OBR.scene.items.updateItems([piece.id], (drafts) => {
-      for (const item of drafts) item.position = { x: item.position.x + dx, y: item.position.y + dy };
+      for (const item of drafts) {
+        item.position = { x: item.position.x + dx, y: item.position.y + dy };
+        // Hide an enemy in the same change that moves it into smoke or darkness,
+        // so nobody sees where it lands.
+        if (me.role === "GM" && item.metadata[KEY.enemy] && inZone(x, z)) {
+          const step = autoHideStep(item, true);
+          if (step) { item.visible = step.visible; item.metadata[KEY.auto] = step.state; }
+        }
+      }
     });
   } catch {
     piece.tx = piece.itemX;
